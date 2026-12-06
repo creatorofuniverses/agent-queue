@@ -401,3 +401,39 @@ func TestDetectIdentityUnderPi(t *testing.T) {
 		})
 	}
 }
+
+// Antigravity (agy) exports ANTIGRAVITY_CONVERSATION_ID to every child shell and writes
+// no session file. Only a variable agy itself did not inherit identifies its session.
+func TestDetectIdentityUnderAgy(t *testing.T) {
+	names := []string{"claude", "openclaude", "codex", "opencode", "pi", "agy"}
+	agyVar := map[string]string{config.AgyIdentityEnv: "conv-1"}
+	codexAndAgy := map[string]string{"CODEX_THREAD_ID": "t", config.AgyIdentityEnv: "conv-1"}
+	claudeAndAgy := map[string]string{"CLAUDE_CODE_SESSION_ID": "c", config.AgyIdentityEnv: "conv-1"}
+	shell := fakeProc{name: "bash", environ: noVars}
+	toolShell := chain(shell, fakeProc{name: "agy", environ: noVars})
+	agyFromCodex := chain(shell, fakeProc{name: "agy", environ: map[string]string{"CODEX_THREAD_ID": "t"}})
+	for _, tc := range []struct {
+		name string
+		tree map[int]fakeProc
+		env  map[string]string
+		off  bool
+		want Identity
+	}{
+		{"a tool shell: ANTIGRAVITY_CONVERSATION_ID is agy's own", toolShell, agyVar, false, Identity{"agy", "conv-1"}},
+		{"a tool shell without the variable: cli", toolShell, nil, false, Identity{"cli", ""}},
+		{"agy started from Codex: inherited CODEX_THREAD_ID is ignored", agyFromCodex, codexAndAgy, false, Identity{"agy", "conv-1"}},
+		{"codex started from agy: inherited ANTIGRAVITY_CONVERSATION_ID is ignored", chain(shell, fakeProc{name: "codex", environ: agyVar}), codexAndAgy, false, Identity{"codex", "t"}},
+		{"claude started from agy: inherited ANTIGRAVITY_CONVERSATION_ID is ignored", chain(shell, fakeProc{name: "claude", environ: agyVar}), claudeAndAgy, false, Identity{"claude", "c"}},
+		{"AQ_NO_PARENT_SESSION keeps the environment rules", toolShell, agyVar, true, Identity{"agy", "conv-1"}},
+		{"an unreadable environment of agy: no variable is trusted", chain(shell, fakeProc{name: "agy"}), agyVar, false, Identity{"cli", ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parent := fakeParentNames(t, tc.tree, nil, names)
+			parent.Off = tc.off
+			got, err := DetectIdentity(parent, config.Default().Agents, envOf(tc.env), "", "")
+			if err != nil || got != tc.want {
+				t.Fatalf("DetectIdentity() = %v, %v; want %v", got, err, tc.want)
+			}
+		})
+	}
+}

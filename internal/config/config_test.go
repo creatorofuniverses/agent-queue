@@ -298,7 +298,7 @@ func TestTeardownPaths(t *testing.T) {
 
 func TestDefaultAgents(t *testing.T) {
 	c := Default()
-	want := []AgentConfig{{"codex", "CODEX_THREAD_ID", DeliveryPush, []string{"codex", "queue", "--thread", "{session}", "--message", "{text}"}}, {"claude", "CLAUDE_CODE_SESSION_ID", DeliveryClientWait, nil}, {"opencode", "OPENCODE_SESSION_ID", DeliveryClientWait, nil}, {"pi", PiIdentityEnv, DeliveryClientWait, nil}}
+	want := []AgentConfig{{"codex", "CODEX_THREAD_ID", DeliveryPush, []string{"codex", "queue", "--thread", "{session}", "--message", "{text}"}}, {"claude", "CLAUDE_CODE_SESSION_ID", DeliveryClientWait, nil}, {"opencode", "OPENCODE_SESSION_ID", DeliveryClientWait, nil}, {"pi", PiIdentityEnv, DeliveryClientWait, nil}, {"agy", AgyIdentityEnv, DeliveryClientWait, nil}}
 	if !reflect.DeepEqual(c.Agents, want) {
 		t.Fatalf("%+v", c.Agents)
 	}
@@ -367,7 +367,7 @@ func TestExampleConfigMatchesDefault(t *testing.T) {
 
 func TestDefaultPlan4Sections(t *testing.T) {
 	c := Default()
-	if c.Profiles != (ProfilesConfig{10, 90, 90, 1.2}) || !c.Scheduler.Backfill || c.Retention != (RetentionConfig{168 * time.Hour, 5 * gib, 2160 * time.Hour, 720 * time.Hour, 48 * time.Hour}) || c.Stats.SampleInterval != 30*time.Second || !reflect.DeepEqual(c.Stats.AgentProcesses, []string{"claude", "openclaude", "codex", "opencode", "pi"}) {
+	if c.Profiles != (ProfilesConfig{10, 90, 90, 1.2}) || !c.Scheduler.Backfill || c.Retention != (RetentionConfig{168 * time.Hour, 5 * gib, 2160 * time.Hour, 720 * time.Hour, 48 * time.Hour}) || c.Stats.SampleInterval != 30*time.Second || !reflect.DeepEqual(c.Stats.AgentProcesses, []string{"claude", "openclaude", "codex", "opencode", "pi", "agy"}) {
 		t.Fatal(c)
 	}
 }

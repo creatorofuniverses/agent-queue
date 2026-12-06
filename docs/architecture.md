@@ -323,6 +323,9 @@ display name, working directory, status, status timestamp and kernel process
 start ticks. aq requires the exact start ticks for these records. The
 extension replaces the record when the session changes, updates activity at
 agent start and final settlement, and removes the record on shutdown.
+Antigravity (`agy`, in the default `stats.agent_processes`) keeps no aq session
+file either, so its rows in `aq top --sessions` carry process, project, memory
+and swap without a session id, status or idle time.
 The process scan captures start time before reading process details
 and verifies it after reading memory and cwd. It drops changed identities
 before grouping processes into sessions. Successful samples replace the
@@ -353,6 +356,11 @@ unknown`. Pi uses the same ancestor lookup for the shell and builtin MCP
 stdio server, via the extension's record and the adapter tagged
 `PI_SESSION_ID`. Each MCP request reads the current record, so a session
 switch does not keep the previous identity. Pi uses client-wait delivery.
+Antigravity (`agy`) uses the same ancestor lookup (`agy → bash → aq`) and
+exports `ANTIGRAVITY_CONVERSATION_ID` to every child shell, matched by the
+default `agy` adapter (`delivery = "client-wait"`). With no session file, a
+command without that variable resolves to `cli` rather than an outer agent's
+inherited session.
 
 A CLI command resolves its identity once, when it starts; each MCP call
 resolves its own. The `aq mcp` process is started by the agent harness and

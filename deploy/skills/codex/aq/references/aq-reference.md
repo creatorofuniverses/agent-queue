@@ -46,6 +46,8 @@ gets the subagent's own id); in MCP the session arrives in the call's metadata
 (`_meta`) when the arguments do not name it.
 Pi uses the aq extension's session record for both its tool shell and its
 builtin MCP client. Pi can run `aq wait ID` from its shell.
+Antigravity (`agy`) exports `ANTIGRAVITY_CONVERSATION_ID` to every tool shell
+and uses `client-wait` delivery (background `aq wait ID` via `run_command`).
 MCP `cwd` and `teardown_file` must be absolute; it captures the MCP process's
 environment, not a fresh shell's. `queue_logs` allows 1..2000 tail lines (default
 200), without follow, and at most 256 KiB of the newest output. MCP has eleven queue tools, including `queue_estimate`.

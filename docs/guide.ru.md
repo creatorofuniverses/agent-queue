@@ -57,8 +57,10 @@ just install
   через MCP отклоняются с «session identity unknown». Два адаптера на этой
   переменной тоже не дают вызову OpenCode сессии — подсказка предлагает
   оставить один;
-- печатает подсказку, если в явном конфиге нет процесса `pi` или адаптера Pi.
-  См. записи для [Pi](#pi).
+- печатает подсказку, если в явном конфиге нет процесса `pi` или `agy`, либо
+  адаптера Pi или Antigravity. Для Pi см. [Pi](#pi); для Antigravity нужны имя
+  процесса `"agy"` и адаптер `name = "agy"`,
+  `identity_env = "ANTIGRAVITY_CONVERSATION_ID"`, `delivery = "client-wait"`.
 - подсказки берутся из конфига в том виде, в каком его читает только что
   собранный `aq`, поэтому верны в любой форме TOML: закомментированная запись
   считается отсутствующей, `agents = []` сохраняет адаптеры по умолчанию и
@@ -70,9 +72,10 @@ just install
 - копирует скилл `aq` каждому агенту свой: `deploy/skills/claude/aq` в
   `~/.claude/skills/aq` и, для OpenClaude, в `~/.openclaude/skills/aq`,
   `deploy/skills/codex/aq` в `~/.codex/skills/aq`, `deploy/skills/opencode/aq`
-  в `~/.config/opencode/skills/aq` (пути меняются через
-  `CLAUDE_SKILLS`/`CODEX_SKILLS`/`OPENCLAUDE_SKILLS`/`OPENCODE_SKILLS`, пустое
-  значение — не ставить); хуки подключаются отдельно, у OpenCode хука нет;
+  в `~/.config/opencode/skills/aq` и `deploy/skills/agy/aq` в
+  `~/.gemini/config/skills/aq` (пути меняются через
+  `CLAUDE_SKILLS`/`CODEX_SKILLS`/`OPENCLAUDE_SKILLS`/`OPENCODE_SKILLS`/`AGY_SKILLS`, пустое
+  значение — не ставить); хуки подключаются отдельно, у OpenCode и Antigravity хука нет;
 - ставит скилл и расширение aq для Pi в `~/.pi/agent`
   (`PI_CODING_AGENT_DIR` позволяет сменить каталог или пропустить оба при пустом значении);
 - если linger выключен, печатает подсказку: без `loginctl enable-linger $USER`
@@ -84,7 +87,7 @@ just install
 
 Каталоги переопределяются переменными окружения: `BINDIR`, `UNITDIR`, `CONFDIR`,
 `STATEDIR`, `CLAUDE_SKILLS`, `CODEX_SKILLS`, `OPENCLAUDE_SKILLS`,
-`OPENCODE_SKILLS`, а `SYSTEMCTL` (по умолчанию `systemctl --user`) — например,
+`OPENCODE_SKILLS`, `AGY_SKILLS`, `PI_CODING_AGENT_DIR`, а `SYSTEMCTL` (по умолчанию `systemctl --user`) — например,
 `SYSTEMCTL=true just install` только раскладывает файлы.
 
 Если установленный `aq` отвечает и в очереди есть задачи или резервы, `install`,
@@ -620,7 +623,7 @@ samples_max_age = "30d"
 samples_full_res = "2d"
 [stats]
 sample_interval = "30s"
-agent_processes = ["claude", "openclaude", "codex", "opencode", "pi"]
+agent_processes = ["claude", "openclaude", "codex", "opencode", "pi", "agy"]
 ```
 
 Длительности конфига поддерживают дни: `7d`, `1d12h`. История берёт 1–100
@@ -629,7 +632,7 @@ agent_processes = ["claude", "openclaude", "codex", "opencode", "pi"]
 интервал хоста — от 5 с до 5 мин; имена процессов непусты и без `/`. Это имена
 процессов, которые aq считает агентами при замере памяти, в `aq top --sessions`
 и при поиске агента-предка команды (`openclaude` — OpenClaude, `opencode` —
-OpenCode, `pi` — Pi). OpenClaude даёт процессу это имя через заголовок терминала; с
+OpenCode, `pi` — Pi, `agy` — Antigravity). OpenClaude даёт процессу это имя через заголовок терминала; с
 заданной `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` процесс остаётся `node`, и aq не
 считает его агентом. В OpenCode V2 один общий фоновый сервис исполняет
 инструменты всех сессий, а каждое терминальное приложение — отдельный процесс.
@@ -897,13 +900,15 @@ aq release --force "$id"   # стенд убран вручную: освобо�
 ## Уведомления
 
 Клиент обнаруживает сессию по процессу агента, из которого запущен aq (процесс с
-именем из `stats.agent_processes`: Codex, Claude Code, OpenClaude, OpenCode, Pi).
+именем из `stats.agent_processes`: Codex, Claude Code, OpenClaude, OpenCode, Pi,
+Antigravity).
 Сначала берётся своя переменная идентичности — которой у агента при запуске не
 было или которая отличается от полученной им (Codex `CODEX_THREAD_ID`, Claude
-`CLAUDE_CODE_SESSION_ID`, OpenCode `OPENCODE_SESSION_ID`), — затем
+`CLAUDE_CODE_SESSION_ID`, OpenCode `OPENCODE_SESSION_ID`, Antigravity
+`ANTIGRAVITY_CONVERSATION_ID`), — затем
 подтверждённый файл сессии этого процесса
 (`~/.claude/sessions/<pid>.json`, `~/.openclaude/sessions/<pid>.json`); так
-распознаётся OpenClaude: переменной он не экспортирует; у OpenCode файла
+распознаётся OpenClaude: переменной он не экспортирует; у OpenCode и Antigravity файла
 сессии нет. Файл ищется под `HOME` команды, а если его нет или он другой — под
 домашним каталогом, с которым запускался сам агент: команда с `env -i` его тоже
 находит. Если среди предков нет агента (обычный шелл, tmux, systemd unit),
@@ -950,15 +955,18 @@ command = ["pi", "send", "{session}", "{text}"]
 ```
 
 Если есть хотя бы один `[[agents]]`, список **заменяет** умолчания целиком:
-`codex` (push), `claude`, `opencode` и `pi` (`client-wait`). Конфиг со своим списком
-нуждается и в записи для OpenCode (`identity_env = "OPENCODE_SESSION_ID"`,
-`delivery = "client-wait"`) — пока её нет, установщик печатает подсказку.
+`codex` (push), `claude`, `opencode`, `pi` и `agy` (`client-wait`). Конфиг со своим списком
+нуждается и в записях для OpenCode (`identity_env = "OPENCODE_SESSION_ID"`,
+`delivery = "client-wait"`), Pi (`PI_SESSION_ID`) и Antigravity
+(`ANTIGRAVITY_CONVERSATION_ID`) — пока какой-то из них нет, установщик печатает подсказку.
 Команда — argv без shell; также поддерживаются `{event_id}`, `{item_id}`,
 `{kind}`. `delivery = "client-wait"` требует пустую command.
 
 После submit/reserve Claude запускает `aq wait ID` с `run_in_background` и
 заканчивает ход; OpenCode делает то же своим инструментом `shell`
-(`background: true`) и push-доставки не имеет; Codex получает пинг
+(`background: true`), а Antigravity (`agy`) — через `run_command`
+(`WaitMsBeforeAsync: 500`, с `BypassSandbox: true`, если терминальный sandbox
+блокирует доступ к сокету демона); push-доставки у них нет; Codex получает пинг
 автоматически. `aq wait RES_ID --until
 expiring` ждёт предупреждения об истечении, о превышении заявки стенда или о
 простое резерва. Если он вернулся с `GRANTED`/`stand_over_declared`/
@@ -1127,8 +1135,8 @@ Mode (режим по умолчанию) или, при регистрации 
 из конфига (`opencode` по умолчанию) и `session_id` из `$OPENCODE_SESSION_ID`
 шелла инструментов; у `queue_list` аргумента `client` нет — передайте один
 `session_id`. `cwd` и `teardown_file` абсолютные; queue_logs: tail 1..2000
-(по умолчанию 200), без follow. MCP не будит простаивающую сессию: Claude Code
-и OpenCode всё ещё запускают `aq wait ID` фоном после постановки через MCP;
+(по умолчанию 200), без follow. MCP не будит простаивающую сессию: Claude Code,
+OpenCode и Antigravity всё ещё запускают `aq wait ID` фоном после постановки через MCP;
 Codex получает daemon push.
 
 ## Хук
@@ -1144,13 +1152,16 @@ compose up/run, docker run. Он не обращается к демону, не
 [Claude](../deploy/hooks/claude-settings.json) или [Codex](../deploy/hooks/codex-hooks.json)
 с настройками клиента (не перезаписывайте существующие hooks). Фрагмент Claude
 подходит и OpenClaude (`~/.openclaude/settings.json`, тот же формат). Хука для
-OpenCode нет: у него плагины, а не хуки `settings.json`, и aq для него ничего
+OpenCode (у него плагины, а не хуки `settings.json`) и Antigravity (его
+`PreToolUse` требует явное решение о разрешении команды, а не чисто
+рекомендательный контекст) нет, и aq для них ничего
 не ставит. В обоих фрагментах хуков matcher `Bash`; Codex требует доверить новое
 определение через `/hooks`.
 Скилл aq ([Claude](../deploy/skills/claude/aq/SKILL.md),
 [Codex](../deploy/skills/codex/aq/SKILL.md),
 [OpenCode](../deploy/skills/opencode/aq/SKILL.md),
-[Pi](../deploy/skills/pi/aq/SKILL.md))
+[Pi](../deploy/skills/pi/aq/SKILL.md),
+[Antigravity](../deploy/skills/agy/aq/SKILL.md))
 описывает, как агенту работать с aq: что считать тяжёлым, как оценить память,
 когда `submit`, а когда `reserve` со стендом, как получить результат и убрать за собой.
 OpenCode читает и `~/.claude/skills`, но при одном id скилла выигрывает его

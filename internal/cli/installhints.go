@@ -37,7 +37,7 @@ func cmdInstallHints(c *cmdCtx, args []string) error {
 	return nil
 }
 
-// installHints is what the config lacks for OpenClaude, OpenCode and Pi, one hint
+// installHints is what the config lacks for OpenClaude, OpenCode, Pi and Antigravity, one hint
 // of two lines each. A process name counts only as a whole string, as aq
 // matches process names. The OpenCode adapter is one whose identity_env is
 // opencodeIdentityEnv, and only one: two give an OpenCode call no session, as
@@ -52,6 +52,7 @@ func installHints(cfg config.Config, path string) []string {
 		{"openclaude", "OpenClaude's sessions are not counted and its commands belong to cli or to the session of an agent it was started from"},
 		{"opencode", "OpenCode's processes are not counted and its commands are identified by the environment alone: an inherited variable of another agent can file them under that agent's session"},
 		{"pi", "Pi's processes are not counted and aq cannot find the session of its Pi ancestor"},
+		{"agy", "Antigravity's processes are not counted and its commands are identified by the environment alone: an inherited variable of another agent can file them under that agent's session"},
 	} {
 		if !listed[h.name] {
 			hints = append(hints,
@@ -85,6 +86,17 @@ func installHints(cfg config.Config, path string) []string {
 		hints = append(hints,
 			fmt.Sprintf("hint: [[agents]] in %s has %d adapters with identity_env = %q.\n", path, pi, config.PiIdentityEnv),
 			"      keep exactly one to associate Pi's commands with its session.\n")
+	}
+	switch agy := adapters[config.AgyIdentityEnv]; agy {
+	case 0:
+		hints = append(hints,
+			fmt.Sprintf("hint: [[agents]] in %s has no adapter for Antigravity.\n", path),
+			fmt.Sprintf("      add one with identity_env = %q and delivery = %q to associate Antigravity's commands with its session.\n", config.AgyIdentityEnv, config.DeliveryClientWait))
+	case 1:
+	default:
+		hints = append(hints,
+			fmt.Sprintf("hint: [[agents]] in %s has %d adapters with identity_env = %q.\n", path, agy, config.AgyIdentityEnv),
+			"      keep exactly one to associate Antigravity's commands with its session.\n")
 	}
 	return hints
 }

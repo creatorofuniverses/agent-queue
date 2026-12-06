@@ -41,6 +41,7 @@ const (
 	DeliveryPush       = "push"
 	DeliveryClientWait = "client-wait"
 	PiIdentityEnv      = "PI_SESSION_ID"
+	AgyIdentityEnv     = "ANTIGRAVITY_CONVERSATION_ID"
 )
 
 type AgentConfig struct {
@@ -149,7 +150,7 @@ func Default() Config {
 		Profiles:  ProfilesConfig{10, 90, 90, 1.2},
 		Scheduler: SchedulerConfig{true},
 		Retention: RetentionConfig{7 * 24 * time.Hour, 5 * gib, 90 * 24 * time.Hour, 30 * 24 * time.Hour, 2 * 24 * time.Hour},
-		Stats:     StatsConfig{30 * time.Second, []string{"claude", "openclaude", "codex", "opencode", "pi"}},
+		Stats:     StatsConfig{30 * time.Second, []string{"claude", "openclaude", "codex", "opencode", "pi", "agy"}},
 		Disk:      DiskConfig{50 * gib, 10 * time.Minute},
 		TmpScan:   TmpScanConfig{10 * time.Minute, 24 * time.Hour, 70, 2 * gib},
 		Sessions:  SessionsConfig{12 * time.Hour, 6 * gib, 3},
@@ -160,6 +161,7 @@ func Default() Config {
 			{"claude", "CLAUDE_CODE_SESSION_ID", DeliveryClientWait, nil},
 			{"opencode", "OPENCODE_SESSION_ID", DeliveryClientWait, nil},
 			{"pi", PiIdentityEnv, DeliveryClientWait, nil},
+			{"agy", AgyIdentityEnv, DeliveryClientWait, nil},
 		},
 		Notify:              NotifyConfig{time.Second, 5 * time.Minute, 30 * time.Second, 24 * time.Hour, 10 * time.Minute, 5 * time.Minute},
 		Webhook:             WebhookConfig{Timeout: 10 * time.Second, Format: WebhookFormatAQ},

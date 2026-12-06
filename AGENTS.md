@@ -28,8 +28,8 @@ user-facing behaviour you must keep true.
   `internal/stats`, `internal/client`, `internal/protocol`, `internal/runner`.
 - `deploy/` — systemd units, example config, opt-in hooks, and the agent
   skills `deploy/skills/claude/aq` (installed for Claude Code and OpenClaude),
-  `deploy/skills/codex/aq`, `deploy/skills/opencode/aq` and
-  `deploy/skills/pi/aq`. The Pi session extension is in `deploy/pi/`.
+  `deploy/skills/codex/aq`, `deploy/skills/opencode/aq`, `deploy/skills/pi/aq`
+  and `deploy/skills/agy/aq`. The Pi session extension is in `deploy/pi/`.
 - `test/e2e` — end-to-end tests against the real systemd user manager.
 
 ## Commands

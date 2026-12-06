@@ -11,12 +11,13 @@ systemctl := env("SYSTEMCTL", "systemctl --user")
 loginctl := env("LOGINCTL", "loginctl")
 
 # Each agent gets its own copy of the aq skill: deploy/skills/<agent>/aq;
-# OpenClaude uses the Claude Code skill, OpenCode has its own. An empty value
-# skips that agent.
+# OpenClaude uses the Claude Code skill, OpenCode and Antigravity have their
+# own. An empty value skips that agent.
 claude_skills := env("CLAUDE_SKILLS", home_directory() / ".claude/skills")
 codex_skills := env("CODEX_SKILLS", home_directory() / ".codex/skills")
 openclaude_skills := env("OPENCLAUDE_SKILLS", home_directory() / ".openclaude/skills")
 opencode_skills := env("OPENCODE_SKILLS", home_directory() / ".config/opencode/skills")
+agy_skills := env("AGY_SKILLS", home_directory() / ".gemini/config/skills")
 pi_agent_dir := env("PI_CODING_AGENT_DIR", home_directory() / ".pi/agent")
 
 default:
@@ -73,8 +74,8 @@ install: build (check-idle "restarting")
         chmod 0644 "{{ unitdir }}/aq.service"
     fi
     test -e "{{ confdir }}/config.toml" || install -m 0600 deploy/config.example.toml "{{ confdir }}/config.toml"
-    # What an existing config lacks for OpenClaude, OpenCode and Pi is said by the
-    # binary just built, which reads the config as the daemon will: an existing
+    # What an existing config lacks for OpenClaude, OpenCode, Pi and Antigravity
+    # is said by the binary just built, which reads the config as the daemon will: an existing
     # config keeps its own list of agent processes, and a non-empty list of
     # adapters replaces the defaults. The installer never edits the config.
     bin/aq install-hints --config "{{ confdir }}/config.toml"
@@ -90,7 +91,7 @@ install: build (check-idle "restarting")
         if present "$dir/$name"; then mv "$dir/$name" "$stage/old"; fi
         mv "$stage/$name" "$dir/$name"
     )
-    for target in "claude:{{ claude_skills }}" "codex:{{ codex_skills }}" "claude:{{ openclaude_skills }}" "opencode:{{ opencode_skills }}"; do
+    for target in "claude:{{ claude_skills }}" "codex:{{ codex_skills }}" "claude:{{ openclaude_skills }}" "opencode:{{ opencode_skills }}" "agy:{{ agy_skills }}"; do
         agent=${target%%:*}; dir=${target#*:}
         install_tree "deploy/skills/$agent/aq" "$dir"
     done
@@ -98,7 +99,7 @@ install: build (check-idle "restarting")
         install_tree deploy/skills/pi/aq "{{ pi_agent_dir }}/skills"
         install_tree deploy/pi/agent-queue "{{ pi_agent_dir }}/extensions"
     fi
-    echo "hooks are opt-in: see deploy/hooks/claude-settings.json (Claude Code and OpenClaude, ~/.openclaude/settings.json) and deploy/hooks/codex-hooks.json; OpenCode has no hook"
+    echo "hooks are opt-in: see deploy/hooks/claude-settings.json (Claude Code and OpenClaude, ~/.openclaude/settings.json) and deploy/hooks/codex-hooks.json; OpenCode and Antigravity have no hook"
     {{ systemctl }} daemon-reload
     {{ systemctl }} enable aq.service
     # restart rather than start: a reinstall must pick up the new binary.
@@ -112,7 +113,7 @@ install: build (check-idle "restarting")
 uninstall: (check-idle "stopping")
     -{{ systemctl }} disable --now aq.service
     rm -f "{{ bindir }}/aq" "{{ unitdir }}/aq.service" "{{ unitdir }}/aq.slice"
-    for dir in "{{ claude_skills }}" "{{ codex_skills }}" "{{ openclaude_skills }}" "{{ opencode_skills }}"; do [ -z "$dir" ] || rm -rf "$dir/aq"; done
+    for dir in "{{ claude_skills }}" "{{ codex_skills }}" "{{ openclaude_skills }}" "{{ opencode_skills }}" "{{ agy_skills }}"; do [ -z "$dir" ] || rm -rf "$dir/aq"; done
     if [ -n "{{ pi_agent_dir }}" ]; then rm -rf "{{ pi_agent_dir }}/skills/aq" "{{ pi_agent_dir }}/extensions/agent-queue"; fi
     {{ systemctl }} daemon-reload
 

@@ -346,3 +346,84 @@ func TestMCPCommandMetaSession(t *testing.T) {
 		t.Fatal(calls, sent, out.String())
 	}
 }
+
+func fakeAgyTree(t *testing.T) string {
+	t.Helper()
+	proc := t.TempDir()
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(proc, "100", "status"), "Name:\taq\nPid:\t100\nPPid:\t102\n")
+	write(filepath.Join(proc, "102", "comm"), "bash\n")
+	write(filepath.Join(proc, "102", "cmdline"), "/usr/bin/bash\x00")
+	write(filepath.Join(proc, "102", "status"), "Name:\tbash\nPid:\t102\nPPid:\t101\n")
+	write(filepath.Join(proc, "101", "comm"), "agy\n")
+	write(filepath.Join(proc, "101", "cmdline"), "/home/u/.local/bin/agy\x00")
+	write(filepath.Join(proc, "101", "status"), "Name:\tagy\nPid:\t101\nPPid:\t1\n")
+	write(filepath.Join(proc, "101", "environ"), "PATH=/usr/bin\x00")
+	return proc
+}
+
+func underAgy(t *testing.T, h *harness, out *bytes.Buffer) *cmdCtx {
+	t.Helper()
+	proc := fakeAgyTree(t)
+	session := client.Parent{ProcRoot: proc, Self: 100, Names: []string{"agy"}}
+	h.vars[config.AgyIdentityEnv] = "conv_test"
+	return &cmdCtx{ctx: context.Background(), env: func(k string) string { return h.vars[k] }, stdout: out, stderr: out, parent: func(config.Config) client.Parent { return session }}
+}
+
+func TestSubmitReserveExtendFromAgy(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "teardown")
+	if err := os.WriteFile(p, []byte("true"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		cmd  command
+		args []string
+	}{
+		{"submit", cmdSubmit, []string{"--memory", "64M", "--timeout", "1m", "--", "true"}},
+		{"reserve", cmdReserve, []string{"--memory", "64M", "--ttl", "1h", "--teardown", p}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sent client.Identity
+			h := socketHarness(t, func(_ context.Context, op string, raw json.RawMessage, _ protocol.StreamWriter) (any, error) {
+				var a struct {
+					ClientType string `json:"client_type"`
+					SessionID  string `json:"session_id"`
+				}
+				if e := json.Unmarshal(raw, &a); e != nil {
+					t.Error(e)
+				}
+				if op != tc.name {
+					t.Errorf("op %s, want %s", op, tc.name)
+				}
+				sent = client.Identity{ClientType: a.ClientType, SessionID: a.SessionID}
+				return daemon.ItemView{ID: "i", State: model.StateGranted}, nil
+			})
+			if err := tc.cmd(underAgy(t, h, &bytes.Buffer{}), tc.args); err != nil {
+				t.Fatal(err)
+			}
+			if sent != (client.Identity{ClientType: "agy", SessionID: "conv_test"}) {
+				t.Fatalf("sent %+v, want agy with conv_test", sent)
+			}
+		})
+	}
+	id := "0123456789abcdef0123456789abcdef0123"
+	h := socketHarness(t, func(_ context.Context, op string, _ json.RawMessage, _ protocol.StreamWriter) (any, error) {
+		return daemon.ItemView{ID: model.ItemID(id), State: model.StateGranted}, nil
+	})
+	var out bytes.Buffer
+	if err := cmdExtend(underAgy(t, h, &out), []string{id, "--ttl", "1h"}); err != nil {
+		t.Fatal(err)
+	}
+	if want := "hint: to get the next expiry warning, run in background: aq wait " + id + " --until expiring"; !strings.Contains(out.String(), want) {
+		t.Fatal(out.String())
+	}
+}

@@ -57,8 +57,10 @@ just install
   environment decides, as above) and its MCP submissions are rejected with
   `session identity unknown`. Two adapters on that variable leave an OpenCode
   call no session either, and get a hint to keep one;
-- prints a hint when an explicit config omits the `pi` process or the Pi
-  adapter. See [Pi](#pi) for the corresponding entries.
+- prints a hint when an explicit config omits the `pi` or `agy` process or the
+  Pi or Antigravity adapter. See [Pi](#pi) for Pi's entries; Antigravity uses
+  process name `"agy"` and adapter `name = "agy"`,
+  `identity_env = "ANTIGRAVITY_CONVERSATION_ID"`, `delivery = "client-wait"`.
 - the hints come from the config as the freshly built `aq` reads it, so they
   hold in any form of TOML: a commented-out entry counts as absent, `agents =
   []` keeps the default adapters and gets no hint, and a string that merely
@@ -69,10 +71,11 @@ just install
 - copies the `aq` skill separately for each agent: `deploy/skills/claude/aq` to
   `~/.claude/skills/aq` and, for OpenClaude, to `~/.openclaude/skills/aq`,
   `deploy/skills/codex/aq` to `~/.codex/skills/aq`, `deploy/skills/opencode/aq`
-  to `~/.config/opencode/skills/aq` (the paths can be changed with
-  `CLAUDE_SKILLS`/`CODEX_SKILLS`/`OPENCLAUDE_SKILLS`/`OPENCODE_SKILLS`; an
+  to `~/.config/opencode/skills/aq` and `deploy/skills/agy/aq` to
+  `~/.gemini/config/skills/aq` (the paths can be changed with
+  `CLAUDE_SKILLS`/`CODEX_SKILLS`/`OPENCLAUDE_SKILLS`/`OPENCODE_SKILLS`/`AGY_SKILLS`; an
   empty value means do not install); hooks are set up separately, and OpenCode
-  has no hook;
+  and Antigravity have no hook;
 - installs the Pi skill and aq extension under `~/.pi/agent`
   (`PI_CODING_AGENT_DIR` can set another directory or skip both with an empty value);
 - if linger is off, prints a hint: without `loginctl enable-linger $USER`
@@ -84,7 +87,8 @@ daemon will not start (`CONFIG_INVALID`).
 
 Directories can be overridden with environment variables: `BINDIR`, `UNITDIR`,
 `CONFDIR`, `STATEDIR`, `CLAUDE_SKILLS`, `CODEX_SKILLS`, `OPENCLAUDE_SKILLS`,
-`OPENCODE_SKILLS`, and `SYSTEMCTL` (default `systemctl --user`). For example,
+`OPENCODE_SKILLS`, `AGY_SKILLS`, `PI_CODING_AGENT_DIR`, and `SYSTEMCTL`
+(default `systemctl --user`). For example,
 `SYSTEMCTL=true just install` only lays out the files.
 
 If the installed `aq` responds and the queue has tasks or reservations,
@@ -607,7 +611,7 @@ samples_max_age = "30d"
 samples_full_res = "2d"
 [stats]
 sample_interval = "30s"
-agent_processes = ["claude", "openclaude", "codex", "opencode", "pi"]
+agent_processes = ["claude", "openclaude", "codex", "opencode", "pi", "agy"]
 ```
 
 Config durations support days: `7d`, `1d12h`. History takes 1–100 runs,
@@ -616,7 +620,8 @@ percentiles are 50–100, limit margin is 1–4. Retention values must be positi
 the host interval is from 5 s to 5 min; process names are non-empty and contain
 no `/`. The names are the processes aq counts as agents when it measures memory,
 in `aq top --sessions` and when it looks for the agent process a command was
-started from (`openclaude` is OpenClaude, `opencode` is OpenCode, and `pi` is Pi). OpenClaude
+started from (`openclaude` is OpenClaude, `opencode` is OpenCode, `pi` is Pi,
+and `agy` is Antigravity). OpenClaude
 gives its process this name through the terminal title; with
 `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` set the process stays `node`, and aq does
 not count it as an agent. OpenCode V2 runs one shared background service for
@@ -893,12 +898,13 @@ go to the operator (see below).
 
 The client detects the session from the agent process aq was started from (a
 process named in `stats.agent_processes`: Codex, Claude Code, OpenClaude,
-OpenCode, Pi). First the agent's own identity variable, absent from the agent's
+OpenCode, Pi, Antigravity). First the agent's own identity variable, absent from the agent's
 start environment or different there (Codex `CODEX_THREAD_ID`, Claude
-`CLAUDE_CODE_SESSION_ID`, OpenCode `OPENCODE_SESSION_ID`), then that agent's
+`CLAUDE_CODE_SESSION_ID`, OpenCode `OPENCODE_SESSION_ID`, Antigravity
+`ANTIGRAVITY_CONVERSATION_ID`), then that agent's
 session file (`~/.claude/sessions/<pid>.json`,
 `~/.openclaude/sessions/<pid>.json`), which is how OpenClaude is recognized: it
-exports no variable; OpenCode has no session file. The files are looked for
+exports no variable; OpenCode and Antigravity have no aq session file. The files are looked for
 under the command's `HOME`, then under the home the agent itself was started
 with, so a command run with `env -i` still finds them. Without an agent among
 the ancestors (a plain shell, tmux, a systemd unit) the variables of the
@@ -946,16 +952,19 @@ command = ["pi", "send", "{session}", "{text}"]
 ```
 
 If there is at least one `[[agents]]`, the list **replaces** the defaults
-entirely: `codex` (push), `claude`, `opencode` and `pi` (`client-wait`). A config
-with its own list needs an entry for OpenCode too (`identity_env =
-"OPENCODE_SESSION_ID"`, `delivery = "client-wait"`); the installer prints a
-hint while it is missing. The command is argv with no shell; `{event_id}`,
+entirely: `codex` (push), `claude`, `opencode`, `pi` and `agy` (`client-wait`). A config
+with its own list needs entries for OpenCode (`identity_env =
+"OPENCODE_SESSION_ID"`, `delivery = "client-wait"`), Pi (`PI_SESSION_ID`) and
+Antigravity (`ANTIGRAVITY_CONVERSATION_ID`); the installer prints a
+hint while any is missing. The command is argv with no shell; `{event_id}`,
 `{item_id}`, `{kind}` are also supported. `delivery = "client-wait"` requires an
 empty command.
 
 After submit/reserve, Claude starts `aq wait ID` with `run_in_background` and
 ends its turn; OpenCode does the same with its `shell` tool (`background:
-true`) and has no push delivery; Codex gets a ping automatically. `aq wait
+true`) and Antigravity (`agy`) with `run_command` (`WaitMsBeforeAsync: 500`,
+using `BypassSandbox: true` when the terminal sandbox blocks the daemon socket);
+none of them uses push delivery; Codex gets a ping automatically. `aq wait
 RES_ID --until expiring` waits for the warning about expiry, about the stand
 exceeding its declared amount, or about the reservation sitting idle. If it
 returned with `GRANTED`/`stand_over_declared`/`reservation_idle`, handle and
@@ -1128,9 +1137,9 @@ a call is still answered `session identity unknown`, `queue_submit` and
 config (`opencode` by default) and `session_id` from the tool shell's
 `$OPENCODE_SESSION_ID`; `queue_list` has no `client`, pass `session_id` alone.
 `cwd` and `teardown_file` are absolute; queue_logs: tail 1..2000 (default 200),
-no follow. MCP does not wake an idle session: Claude Code and OpenCode still
-start `aq wait ID` in the background after submitting through MCP; Codex gets
-the daemon push.
+no follow. MCP does not wake an idle session: Claude Code, OpenCode and
+Antigravity still start `aq wait ID` in the background after submitting through
+MCP; Codex gets the daemon push.
 
 ## Hook
 
@@ -1146,13 +1155,15 @@ Installation does not change hook settings. Merge the fragment you need,
 [Claude](../deploy/hooks/claude-settings.json) or [Codex](../deploy/hooks/codex-hooks.json),
 into the client's settings by hand (do not overwrite existing hooks). The
 Claude fragment also suits OpenClaude (`~/.openclaude/settings.json`, same
-format). There is no hook for OpenCode: it has plugins, not `settings.json`
-hooks, and aq ships none for it. The matcher is `Bash` in both hook fragments;
+format). There is no hook for OpenCode (it has plugins, not `settings.json`
+hooks) or Antigravity (its `PreToolUse` hook requires a permission decision
+rather than an advisory-only context note), and aq ships none for them. The matcher is `Bash` in both hook fragments;
 Codex requires you to trust the new definition through `/hooks`.
 The aq skill ([Claude](../deploy/skills/claude/aq/SKILL.md),
 [Codex](../deploy/skills/codex/aq/SKILL.md),
 [OpenCode](../deploy/skills/opencode/aq/SKILL.md),
-[Pi](../deploy/skills/pi/aq/SKILL.md))
+[Pi](../deploy/skills/pi/aq/SKILL.md),
+[Antigravity](../deploy/skills/agy/aq/SKILL.md))
 describes how an agent should work with aq: what counts as heavy, how to
 estimate memory, when to `submit` and when to `reserve` with a stand, how to get
 the result and clean up after itself. OpenCode also reads `~/.claude/skills`,

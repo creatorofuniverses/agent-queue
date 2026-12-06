@@ -27,6 +27,7 @@ func TestE2EHarnessScrubsIdentity(t *testing.T) {
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "y")
 	t.Setenv("FAKE_SESSION", "z")
 	t.Setenv("OPENCODE_SESSION_ID", "w")
+	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", "a")
 	h := newHarness(t, "")
 	id := h.submit(mem("64M"), "true")
 	v := h.status(id)
@@ -34,7 +35,7 @@ func TestE2EHarnessScrubsIdentity(t *testing.T) {
 		t.Fatal(v)
 	}
 	for _, kv := range h.env {
-		if strings.HasPrefix(kv, "CODEX_THREAD_ID=") || strings.HasPrefix(kv, "CLAUDE_CODE_SESSION_ID=") || strings.HasPrefix(kv, "FAKE_SESSION=") || strings.HasPrefix(kv, "OPENCODE_SESSION_ID=") {
+		if strings.HasPrefix(kv, "CODEX_THREAD_ID=") || strings.HasPrefix(kv, "CLAUDE_CODE_SESSION_ID=") || strings.HasPrefix(kv, "FAKE_SESSION=") || strings.HasPrefix(kv, "OPENCODE_SESSION_ID=") || strings.HasPrefix(kv, "ANTIGRAVITY_CONVERSATION_ID=") {
 			t.Fatal("identity leaked to base environment")
 		}
 	}
