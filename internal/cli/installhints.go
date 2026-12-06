@@ -80,9 +80,13 @@ func installHints(cfg config.Config, path string) []string {
 	}
 	switch pi := adapters[config.PiIdentityEnv]; pi {
 	case 0:
+		action := fmt.Sprintf("      add one with name = \"pi\", identity_env = %q and delivery = %q to associate Pi's commands with its session.\n", config.PiIdentityEnv, config.DeliveryClientWait)
+		if adapterNames["pi"] {
+			action = fmt.Sprintf("      add one with a unique name, identity_env = %q and delivery = %q (or update the existing \"pi\" adapter) to associate Pi's commands with its session.\n", config.PiIdentityEnv, config.DeliveryClientWait)
+		}
 		hints = append(hints,
 			fmt.Sprintf("hint: [[agents]] in %s has no adapter for Pi.\n", path),
-			fmt.Sprintf("      add one with identity_env = %q and delivery = %q to associate Pi's commands with its session.\n", config.PiIdentityEnv, config.DeliveryClientWait))
+			action)
 	case 1:
 	default:
 		hints = append(hints,

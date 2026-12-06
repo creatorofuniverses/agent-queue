@@ -944,14 +944,14 @@ rollout-файла в `$CODEX_HOME/sessions` (по умолчанию `~/.codex`
 Суб-агент, которому итог нужен до завершения, ждёт его через `aq wait ID`. Если
 rollout прочитать не удалось, id остаётся как есть.
 
-Новый push-клиент добавляется без правки ядра:
+Для доставки уведомлений через свою команду можно добавить адаптер:
 
 ```toml
 [[agents]]
-name = "pi"
-identity_env = "PI_SESSION"
+name = "example-agent"
+identity_env = "EXAMPLE_AGENT_SESSION_ID"
 delivery = "push"
-command = ["pi", "send", "{session}", "{text}"]
+command = ["/path/to/send-notification", "{session}", "{text}"]
 ```
 
 Если есть хотя бы один `[[agents]]`, список **заменяет** умолчания целиком:
@@ -1059,6 +1059,10 @@ name = "pi"
 identity_env = "PI_SESSION_ID"
 delivery = "client-wait"
 ```
+
+Если имя `pi` уже занято пользовательским адаптером, выберите свободное имя
+для новой записи. Если старая запись осталась от примера push-адаптера с
+`PI_SESSION` и вы ей больше не пользуетесь, замените её этой записью.
 
 С расширением `aq top --sessions` показывает данные сессии Pi вместе с её
 памятью и swap. Расширение записывает ID, имя, рабочий каталог и состояние

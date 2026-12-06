@@ -941,14 +941,14 @@ sub-agent find its items under that thread, alongside the parent's own. A
 sub-agent that needs the outcome before it finishes waits with `aq wait ID`.
 When the rollout cannot be read the id is kept as given.
 
-A new push client is added without changing the core:
+A custom adapter can deliver notifications through a command you provide:
 
 ```toml
 [[agents]]
-name = "pi"
-identity_env = "PI_SESSION"
+name = "example-agent"
+identity_env = "EXAMPLE_AGENT_SESSION_ID"
 delivery = "push"
-command = ["pi", "send", "{session}", "{text}"]
+command = ["/path/to/send-notification", "{session}", "{text}"]
 ```
 
 If there is at least one `[[agents]]`, the list **replaces** the defaults
@@ -1057,6 +1057,10 @@ name = "pi"
 identity_env = "PI_SESSION_ID"
 delivery = "client-wait"
 ```
+
+If your config already uses `name = "pi"` for a custom adapter, choose an unused
+name for the new entry. If the old entry is the former `PI_SESSION` push example
+and you no longer use it, replace it with this entry.
 
 With the extension active, `aq top --sessions` shows session information
 alongside Pi's memory and swap. The extension records only the current
