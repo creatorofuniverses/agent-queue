@@ -27,11 +27,23 @@ func SliceLockDirFor(xdgRuntimeDir string) string {
 	return fmt.Sprintf("/run/user/%d", os.Getuid())
 }
 
+// RuntimeDirFor resolves the daemon socket directory, or "" when neither
+// AQ_RUNTIME_DIR nor XDG_RUNTIME_DIR is set.
+func RuntimeDirFor(aqRuntimeDir, xdgRuntimeDir string) string {
+	if aqRuntimeDir != "" {
+		return aqRuntimeDir
+	}
+	if xdgRuntimeDir != "" {
+		return filepath.Join(xdgRuntimeDir, "agent-queue")
+	}
+	return ""
+}
+
 // DefaultPaths resolves directories, honoring AQ_STATE_DIR, AQ_RUNTIME_DIR, AQ_CONFIG.
 func DefaultPaths() (Paths, error) {
 	var p Paths
 	p.StateDir = os.Getenv("AQ_STATE_DIR")
-	p.RuntimeDir = os.Getenv("AQ_RUNTIME_DIR")
+	p.RuntimeDir = RuntimeDirFor(os.Getenv("AQ_RUNTIME_DIR"), os.Getenv("XDG_RUNTIME_DIR"))
 	p.ConfigFile = os.Getenv("AQ_CONFIG")
 
 	if p.StateDir == "" || p.ConfigFile == "" {
@@ -48,11 +60,7 @@ func DefaultPaths() (Paths, error) {
 	}
 	p.SliceLockDir = SliceLockDirFor(os.Getenv("XDG_RUNTIME_DIR"))
 	if p.RuntimeDir == "" {
-		xdg := os.Getenv("XDG_RUNTIME_DIR")
-		if xdg == "" {
-			return Paths{}, errors.New("XDG_RUNTIME_DIR is not set; set AQ_RUNTIME_DIR")
-		}
-		p.RuntimeDir = filepath.Join(xdg, "agent-queue")
+		return Paths{}, errors.New("XDG_RUNTIME_DIR is not set; set AQ_RUNTIME_DIR")
 	}
 	return p, nil
 }

@@ -5,13 +5,13 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 # Never touch the live installation: every destination, both service commands
 # and the runtime dir (the daemon socket) point into $T.
-opts=("BINDIR=$T/bin" "UNITDIR=$T/units" "CONFDIR=$T/conf" "STATEDIR=$T/state" "CLAUDE_SKILLS=$T/s1" "CODEX_SKILLS=$T/s2" "OPENCLAUDE_SKILLS=$T/s3" "OPENCODE_SKILLS=$T/s4" SYSTEMCTL=true LOGINCTL=true "AQ_RUNTIME_DIR=$T/run")
-for key in BINDIR UNITDIR CONFDIR STATEDIR CLAUDE_SKILLS CODEX_SKILLS OPENCLAUDE_SKILLS OPENCODE_SKILLS SYSTEMCTL LOGINCTL AQ_RUNTIME_DIR; do
+opts=("BINDIR=$T/bin" "UNITDIR=$T/units" "CONFDIR=$T/conf" "STATEDIR=$T/state" "CLAUDE_SKILLS=$T/s1" "CODEX_SKILLS=$T/s2" "OPENCLAUDE_SKILLS=$T/s3" "OPENCODE_SKILLS=$T/s4" "PI_CODING_AGENT_DIR=$T/pi" SYSTEMCTL=true LOGINCTL=true "AQ_RUNTIME_DIR=$T/run")
+for key in BINDIR UNITDIR CONFDIR STATEDIR CLAUDE_SKILLS CODEX_SKILLS OPENCLAUDE_SKILLS OPENCODE_SKILLS PI_CODING_AGENT_DIR SYSTEMCTL LOGINCTL AQ_RUNTIME_DIR; do
  found=false
  for arg in "${opts[@]}"; do [[ $arg == "$key="* ]] && found=true; done
  $found || { echo "missing override: $key" >&2; exit 1; }
 done
-for dir in "$T/bin" "$T/units" "$T/conf" "$T/state" "$T/s1" "$T/s2" "$T/s3" "$T/s4"; do
+for dir in "$T/bin" "$T/units" "$T/conf" "$T/state" "$T/s1" "$T/s2" "$T/s3" "$T/s4" "$T/pi"; do
  [[ $dir == "$T/"* && $T != / ]] || exit 1
 done
 run() { env "${opts[@]}" "$@" just "$recipe" </dev/null; }
@@ -23,7 +23,7 @@ absent() {
     [ "$rc" -eq 1 ] || { echo "'$1' in $2: grep exit $rc, want 1" >&2; exit 1; }
 }
 # The hint about the OpenCode adapter; grep takes [ literally only when escaped.
-adapter_hint='hint: \[\[agents\]\]'
+adapter_hint='hint: \[\[agents\]\].*OpenCode'
 
 # A daemon with work in its queue is listed before the restart, which proceeds.
 mkdir -p "$T/bin"
@@ -54,6 +54,8 @@ cmp -s deploy/skills/claude/aq/SKILL.md "$T/s3/aq/SKILL.md"
 # OpenCode gets its own, both files.
 cmp -s deploy/skills/opencode/aq/SKILL.md "$T/s4/aq/SKILL.md"
 cmp -s deploy/skills/opencode/aq/references/aq-reference.md "$T/s4/aq/references/aq-reference.md"
+cmp -s deploy/skills/pi/aq/SKILL.md "$T/pi/skills/aq/SKILL.md"
+cmp -s deploy/pi/agent-queue/index.ts "$T/pi/extensions/agent-queue/index.ts"
 rg -q '^Environment=PATH=' "$T/units/aq.service"
 grep -q "$T/bin/aq" "$T/units/aq.service"
 # Replacement of an existing skill must remove stale contents.
@@ -73,6 +75,11 @@ test ! -e "$T/s4/aq"
 test -f "$T/s3/aq/SKILL.md"
 run
 test -f "$T/s4/aq/SKILL.md"
+rm -rf "$T/pi"
+env "${opts[@]}" PI_CODING_AGENT_DIR= just install </dev/null >/dev/null
+test ! -e "$T/pi"
+run
+test -f "$T/pi/extensions/agent-queue/index.ts"
 # A dangling symlink is an entry to replace too: -e is false for it.
 rm -rf "$T/s3/aq"
 ln -s "$T/gone/aq" "$T/s3/aq"
@@ -141,7 +148,7 @@ run >"$T/out"
 grep -q "does not list openclaude" "$T/out"
 absent "does not list opencode" "$T/out"
 # With both names in the list, or with no list of its own, nothing to hint about.
-printf '[stats]\nagent_processes = ["claude", "openclaude", "codex", "opencode"]\n' > "$T/conf/config.toml"
+printf '[stats]\nagent_processes = ["claude", "openclaude", "codex", "opencode", "pi"]\n' > "$T/conf/config.toml"
 run >"$T/out"
 absent "hint: agent_processes" "$T/out"
 printf '[stats]\nsample_interval = "30s"\n' > "$T/conf/config.toml"
@@ -150,12 +157,12 @@ absent "hint: agent_processes" "$T/out"
 # Without [[agents]] the default adapters apply, OpenCode's among them: no hint.
 absent "$adapter_hint" "$T/out"
 # A commented-out block is no block at all.
-printf '[stats]\nagent_processes = ["claude", "openclaude", "codex", "opencode"]\n# [[agents]]\n# name = "claude"\n# identity_env = "CLAUDE_CODE_SESSION_ID"\n' > "$T/conf/config.toml"
+printf '[stats]\nagent_processes = ["claude", "openclaude", "codex", "opencode", "pi"]\n# [[agents]]\n# name = "claude"\n# identity_env = "CLAUDE_CODE_SESSION_ID"\n' > "$T/conf/config.toml"
 run >"$T/out"
 absent "$adapter_hint" "$T/out"
 # A config with its own [[agents]] and no OpenCode adapter gets a hint, and is
 # not edited.
-printf '[stats]\nagent_processes = ["claude", "openclaude", "codex", "opencode"]\n\n[[agents]]\nname = "codex"\nidentity_env = "CODEX_THREAD_ID"\ndelivery = "push"\n\n[[agents]]\nname = "claude"\nidentity_env = "CLAUDE_CODE_SESSION_ID"\ndelivery = "client-wait"\n' > "$T/conf/config.toml"
+printf '[stats]\nagent_processes = ["claude", "openclaude", "codex", "opencode", "pi"]\n\n[[agents]]\nname = "codex"\nidentity_env = "CODEX_THREAD_ID"\ndelivery = "push"\n\n[[agents]]\nname = "claude"\nidentity_env = "CLAUDE_CODE_SESSION_ID"\ndelivery = "client-wait"\n' > "$T/conf/config.toml"
 run >"$T/out"
 grep -q "$adapter_hint" "$T/out"
 grep -q 'identity_env = "OPENCODE_SESSION_ID" and delivery = "client-wait"' "$T/out"
@@ -171,24 +178,24 @@ printf '\n[[agents]]\nname = "opencode"\nidentity_env = "OPENCODE_SESSION_ID"\nd
 run >"$T/out"
 absent "$adapter_hint" "$T/out"
 # The header may be indented or spaced out.
-printf '[stats]\nagent_processes = ["claude", "openclaude", "codex", "opencode"]\n\n  [[ agents ]]\nname = "claude"\nidentity_env = "CLAUDE_CODE_SESSION_ID"\n' > "$T/conf/config.toml"
+printf '[stats]\nagent_processes = ["claude", "openclaude", "codex", "opencode", "pi"]\n\n  [[ agents ]]\nname = "claude"\nidentity_env = "CLAUDE_CODE_SESSION_ID"\n' > "$T/conf/config.toml"
 run >"$T/out"
 grep -q "$adapter_hint" "$T/out"
 # An adapter on a longer variable name is none for OPENCODE_SESSION_ID: aq looks for
 # that exact variable, and does not find an adapter on OPENCODE_SESSION_ID_OLD.
-printf '[stats]\nagent_processes = ["claude", "openclaude", "codex", "opencode"]\n\n[[agents]]\nname = "opencode"\nidentity_env = "OPENCODE_SESSION_ID_OLD"\ndelivery = "client-wait"\n' > "$T/conf/config.toml"
+printf '[stats]\nagent_processes = ["claude", "openclaude", "codex", "opencode", "pi"]\n\n[[agents]]\nname = "opencode"\nidentity_env = "OPENCODE_SESSION_ID_OLD"\ndelivery = "client-wait"\n' > "$T/conf/config.toml"
 run >"$T/out"
 grep -q "$adapter_hint" "$T/out"
 # The list may be an array of inline tables instead of [[agents]] blocks: without the
 # OpenCode adapter the hint is due,
-printf 'agents = [ { name = "codex", identity_env = "CODEX_THREAD_ID", delivery = "push", command = ["x", "{session}", "{text}"] }, { name = "claude", identity_env = "CLAUDE_CODE_SESSION_ID", delivery = "client-wait" } ]\n[stats]\nagent_processes = ["claude", "openclaude", "codex", "opencode"]\n' > "$T/conf/config.toml"
+printf 'agents = [ { name = "codex", identity_env = "CODEX_THREAD_ID", delivery = "push", command = ["x", "{session}", "{text}"] }, { name = "claude", identity_env = "CLAUDE_CODE_SESSION_ID", delivery = "client-wait" } ]\n[stats]\nagent_processes = ["claude", "openclaude", "codex", "opencode", "pi"]\n' > "$T/conf/config.toml"
 run >"$T/out"
 grep -q "$adapter_hint" "$T/out"
 # and with it, in any quote style, the hint is not.
 printf "agents = [ { name = 'codex', identity_env = 'CODEX_THREAD_ID', delivery = 'push', command = ['x', '{session}', '{text}'] }, { name = 'claude', identity_env = 'CLAUDE_CODE_SESSION_ID', delivery = 'client-wait' }, { name = 'opencode', identity_env = 'OPENCODE_SESSION_ID', delivery = 'client-wait' } ]\n[stats]\nagent_processes = ['claude', 'openclaude', 'codex', 'opencode']\n" > "$T/conf/config.toml"
 run >"$T/out"
 absent "$adapter_hint" "$T/out"
-printf 'agents = [ { name = "codex", identity_env = "CODEX_THREAD_ID", delivery = "push", command = ["x", "{session}", "{text}"] }, { name = "claude", identity_env = "CLAUDE_CODE_SESSION_ID", delivery = "client-wait" }, { name = "opencode", identity_env = "OPENCODE_SESSION_ID", delivery = "client-wait" } ]\n[stats]\nagent_processes = ["claude", "openclaude", "codex", "opencode"]\n' > "$T/conf/config.toml"
+printf 'agents = [ { name = "codex", identity_env = "CODEX_THREAD_ID", delivery = "push", command = ["x", "{session}", "{text}"] }, { name = "claude", identity_env = "CLAUDE_CODE_SESSION_ID", delivery = "client-wait" }, { name = "opencode", identity_env = "OPENCODE_SESSION_ID", delivery = "client-wait" } ]\n[stats]\nagent_processes = ["claude", "openclaude", "codex", "opencode", "pi"]\n' > "$T/conf/config.toml"
 run >"$T/out"
 absent "$adapter_hint" "$T/out"
 # The example config, installed fresh, needs neither hint.
@@ -204,13 +211,13 @@ grep -q "does not list opencode" "$T/out"
 grep -q "$adapter_hint" "$T/out"
 # The hints come from the config as aq reads it, not from its text. agents = []
 # keeps the default adapters, OpenCode's among them.
-printf 'agents = []\n[stats]\nagent_processes = ["claude", "openclaude", "codex", "opencode"]\n' > "$T/conf/config.toml"
+printf 'agents = []\n[stats]\nagent_processes = ["claude", "openclaude", "codex", "opencode", "pi"]\n' > "$T/conf/config.toml"
 run >"$T/out"
 absent "does not list" "$T/out"
 absent "$adapter_hint" "$T/out"
 # A header with a quoted key is a list of its own: without the OpenCode adapter
 # the hint is due.
-printf '[["agents"]]\nname = "claude"\nidentity_env = "CLAUDE_CODE_SESSION_ID"\n[stats]\nagent_processes = ["claude", "openclaude", "codex", "opencode"]\n' > "$T/conf/config.toml"
+printf '[["agents"]]\nname = "claude"\nidentity_env = "CLAUDE_CODE_SESSION_ID"\n[stats]\nagent_processes = ["claude", "openclaude", "codex", "opencode", "pi"]\n' > "$T/conf/config.toml"
 run >"$T/out"
 grep -q "$adapter_hint" "$T/out"
 absent "does not list" "$T/out"
@@ -238,6 +245,8 @@ absent "does not list" "$T/out"
 absent "$adapter_hint" "$T/out"
 recipe=uninstall
 run
+test ! -e "$T/pi/skills/aq"
+test ! -e "$T/pi/extensions/agent-queue"
 test ! -e "$T/s1/aq"
 test ! -e "$T/s2/aq"
 test ! -e "$T/s3/aq"

@@ -17,6 +17,7 @@ claude_skills := env("CLAUDE_SKILLS", home_directory() / ".claude/skills")
 codex_skills := env("CODEX_SKILLS", home_directory() / ".codex/skills")
 openclaude_skills := env("OPENCLAUDE_SKILLS", home_directory() / ".openclaude/skills")
 opencode_skills := env("OPENCODE_SKILLS", home_directory() / ".config/opencode/skills")
+pi_agent_dir := env("PI_CODING_AGENT_DIR", home_directory() / ".pi/agent")
 
 default:
     @just --list
@@ -72,25 +73,31 @@ install: build (check-idle "restarting")
         chmod 0644 "{{ unitdir }}/aq.service"
     fi
     test -e "{{ confdir }}/config.toml" || install -m 0600 deploy/config.example.toml "{{ confdir }}/config.toml"
-    # What an existing config lacks for OpenClaude and OpenCode is said by the
+    # What an existing config lacks for OpenClaude, OpenCode and Pi is said by the
     # binary just built, which reads the config as the daemon will: an existing
     # config keeps its own list of agent processes, and a non-empty list of
     # adapters replaces the defaults. The installer never edits the config.
     bin/aq install-hints --config "{{ confdir }}/config.toml"
     # A symlink whose target is gone is still an entry: -e alone says it is not.
     present() { test -e "$1" || test -L "$1"; }
-    for target in "claude:{{ claude_skills }}" "codex:{{ codex_skills }}" "claude:{{ openclaude_skills }}" "opencode:{{ opencode_skills }}"; do
-        agent=${target%%:*}; dir=${target#*:}
-        [ -n "$dir" ] || continue
+    install_tree() (
+        src=$1; dir=$2; name=${src##*/}
+        [ -n "$dir" ] || exit 0
         install -d "$dir"
         stage=$(mktemp -d "$dir/.aq.XXXXXX")
-        trap 'if present "$stage/old" && ! present "$dir/aq"; then mv "$stage/old" "$dir/aq"; fi; rm -rf "$stage"' EXIT
-        cp -R "deploy/skills/$agent/aq" "$stage/aq"
-        if present "$dir/aq"; then mv "$dir/aq" "$stage/old"; fi
-        mv "$stage/aq" "$dir/aq"
-        rm -rf "$stage"
-        trap - EXIT
+        trap 'if present "$stage/old" && ! present "$dir/$name"; then mv "$stage/old" "$dir/$name"; fi; rm -rf "$stage"' EXIT
+        cp -R "$src" "$stage/$name"
+        if present "$dir/$name"; then mv "$dir/$name" "$stage/old"; fi
+        mv "$stage/$name" "$dir/$name"
+    )
+    for target in "claude:{{ claude_skills }}" "codex:{{ codex_skills }}" "claude:{{ openclaude_skills }}" "opencode:{{ opencode_skills }}"; do
+        agent=${target%%:*}; dir=${target#*:}
+        install_tree "deploy/skills/$agent/aq" "$dir"
     done
+    if [ -n "{{ pi_agent_dir }}" ]; then
+        install_tree deploy/skills/pi/aq "{{ pi_agent_dir }}/skills"
+        install_tree deploy/pi/agent-queue "{{ pi_agent_dir }}/extensions"
+    fi
     echo "hooks are opt-in: see deploy/hooks/claude-settings.json (Claude Code and OpenClaude, ~/.openclaude/settings.json) and deploy/hooks/codex-hooks.json; OpenCode has no hook"
     {{ systemctl }} daemon-reload
     {{ systemctl }} enable aq.service
@@ -106,6 +113,7 @@ uninstall: (check-idle "stopping")
     -{{ systemctl }} disable --now aq.service
     rm -f "{{ bindir }}/aq" "{{ unitdir }}/aq.service" "{{ unitdir }}/aq.slice"
     for dir in "{{ claude_skills }}" "{{ codex_skills }}" "{{ openclaude_skills }}" "{{ opencode_skills }}"; do [ -z "$dir" ] || rm -rf "$dir/aq"; done
+    if [ -n "{{ pi_agent_dir }}" ]; then rm -rf "{{ pi_agent_dir }}/skills/aq" "{{ pi_agent_dir }}/extensions/agent-queue"; fi
     {{ systemctl }} daemon-reload
 
 # uninstall, then delete the database and all task logs; the config is kept

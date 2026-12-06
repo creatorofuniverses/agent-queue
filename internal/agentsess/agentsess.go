@@ -13,10 +13,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/creatorofuniverses/agent-queue/internal/config"
 	"github.com/creatorofuniverses/agent-queue/internal/platform"
 )
 
-// Info is what a Claude Code or OpenClaude session file says about a live process.
+// Info is what an agent's session file says about a live process.
 type Info struct {
 	SessionID, Name, Cwd, Status string
 	ProcStart                    uint64    // start time in kernel clock ticks
@@ -54,6 +55,15 @@ func Sources(home string) []Source {
 type Reader struct {
 	Sources  []Source
 	ProcRoot string
+}
+
+// NewReader includes the Pi extension's records next to the aq socket.
+func NewReader(home, runtimeDir string) Reader {
+	sources := Sources(home)
+	if runtimeDir != "" {
+		sources = append([]Source{{Dir: filepath.Join(runtimeDir, "pi-sessions"), IdentityEnv: config.PiIdentityEnv}}, sources...)
+	}
+	return Reader{Sources: sources, ProcRoot: "/proc"}
 }
 
 func (r Reader) procRoot() string {
@@ -151,6 +161,9 @@ func (r Reader) lookup(src Source, pid int) (Info, bool) {
 			return Info{}, false
 		}
 	} else {
+		if src.IdentityEnv == config.PiIdentityEnv {
+			return Info{}, false
+		}
 		// OpenClaude writes no procStart. Its file is written once, right after the
 		// process starts, so it cannot be much older than the process; the minute
 		// covers clock adjustment after boot.

@@ -23,7 +23,7 @@ type toolDef struct {
 	InputSchema map[string]any `json:"inputSchema"`
 }
 
-const wakeDescription = "MCP calls cannot wake an idle session: after submitting, Claude Code and OpenCode run aq wait <id> as a background command; Codex is pinged by the daemon via codex queue."
+const wakeDescription = "MCP calls cannot wake an idle session: after submitting, Claude Code and OpenCode run aq wait <id> as a background command, Pi can call aq wait <id> from its shell, and Codex is pinged by the daemon via codex queue."
 
 func toolDefinitions() []toolDef {
 	str := func() map[string]any { return map[string]any{"type": "string"} }
@@ -41,7 +41,7 @@ func toolDefinitions() []toolDef {
 		p["cpus"] = map[string]any{"type": "integer"}
 		p["env"] = map[string]any{"type": "array", "items": str()}
 		p["no_notify"] = map[string]any{"type": "boolean"}
-		p["session_id"].(map[string]any)["description"] = "Defaults to the session aq detects: CODEX_THREAD_ID, CLAUDE_CODE_SESSION_ID or OPENCODE_SESSION_ID of the aq mcp process if set, or the session OpenCode attaches to the call; pass it explicitly if your client provides neither"
+		p["session_id"].(map[string]any)["description"] = "Defaults to the session aq detects from the calling agent's environment or session record, or from the session OpenCode attaches to the call. Pi uses the session record from the aq extension. Pass it explicitly if automatic detection is unavailable."
 	}
 	submit["properties"].(map[string]any)["argv"] = map[string]any{"type": "array", "items": str()}
 	reserve["properties"].(map[string]any)["task_cpus"] = map[string]any{"type": "integer"}

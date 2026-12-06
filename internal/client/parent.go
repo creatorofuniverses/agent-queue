@@ -25,9 +25,10 @@ type Parent struct {
 
 // ParentFrom builds the lookup from the config and the environment aq runs in.
 func ParentFrom(cfg config.Config, env func(string) string) Parent {
+	runtimeDir := config.RuntimeDirFor(env("AQ_RUNTIME_DIR"), env("XDG_RUNTIME_DIR"))
 	return Parent{
 		Names:    cfg.Stats.AgentProcesses,
-		Sessions: agentsess.Reader{Sources: agentsess.Sources(env("HOME")), ProcRoot: "/proc"},
+		Sessions: agentsess.NewReader(env("HOME"), runtimeDir),
 		Off:      env("AQ_NO_PARENT_SESSION") != "",
 	}
 }
@@ -89,7 +90,7 @@ func (p Parent) identity(pid int, agents []config.AgentConfig, env func(string) 
 			id.SessionID = codexRootThread(env, id.SessionID)
 		}
 	default:
-		// The agent wrote its session file under the home it was started with: a
+		// Claude writes its session file under the home it was started with: a
 		// command without HOME (env -i, unset) or with another one still finds it
 		// there, after the command's own home.
 		sessions := p.Sessions

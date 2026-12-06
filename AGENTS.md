@@ -28,7 +28,8 @@ user-facing behaviour you must keep true.
   `internal/stats`, `internal/client`, `internal/protocol`, `internal/runner`.
 - `deploy/` — systemd units, example config, opt-in hooks, and the agent
   skills `deploy/skills/claude/aq` (installed for Claude Code and OpenClaude),
-  `deploy/skills/codex/aq` and `deploy/skills/opencode/aq`.
+  `deploy/skills/codex/aq`, `deploy/skills/opencode/aq` and
+  `deploy/skills/pi/aq`. The Pi session extension is in `deploy/pi/`.
 - `test/e2e` — end-to-end tests against the real systemd user manager.
 
 ## Commands
@@ -92,7 +93,7 @@ green. Run `just test-integration` when you touch the executor
 - When behaviour changes, update in the same change: `docs/guide.md` and
   `docs/guide.ru.md`, `README.md`/`README.ru.md` if the summary changes,
   `docs/architecture.md` for design changes, `aq help` text in
-  `internal/cli/help.go`, and all three agent skills in `deploy/skills/`.
+  `internal/cli/help.go`, and the agent skills in `deploy/skills/`.
 - Commit messages: imperative subject with a type prefix (`feat:`, `fix:`,
   `docs:`, `refactor:`, `build:`), body explaining why.
 

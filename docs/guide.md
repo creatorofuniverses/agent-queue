@@ -57,7 +57,9 @@ just install
   environment decides, as above) and its MCP submissions are rejected with
   `session identity unknown`. Two adapters on that variable leave an OpenCode
   call no session either, and get a hint to keep one;
-- both hints come from the config as the freshly built `aq` reads it, so they
+- prints a hint when an explicit config omits the `pi` process or the Pi
+  adapter. See [Pi](#pi) for the corresponding entries.
+- the hints come from the config as the freshly built `aq` reads it, so they
   hold in any form of TOML: a commented-out entry counts as absent, `agents =
   []` keeps the default adapters and gets no hint, and a string that merely
   contains the assignment is not the adapter. A config `aq` cannot read gets a
@@ -71,6 +73,8 @@ just install
   `CLAUDE_SKILLS`/`CODEX_SKILLS`/`OPENCLAUDE_SKILLS`/`OPENCODE_SKILLS`; an
   empty value means do not install); hooks are set up separately, and OpenCode
   has no hook;
+- installs the Pi skill and aq extension under `~/.pi/agent`
+  (`PI_CODING_AGENT_DIR` can set another directory or skip both with an empty value);
 - if linger is off, prints a hint: without `loginctl enable-linger $USER`
   the daemon and all tasks stop when the last session ends.
 
@@ -603,7 +607,7 @@ samples_max_age = "30d"
 samples_full_res = "2d"
 [stats]
 sample_interval = "30s"
-agent_processes = ["claude", "openclaude", "codex", "opencode"]
+agent_processes = ["claude", "openclaude", "codex", "opencode", "pi"]
 ```
 
 Config durations support days: `7d`, `1d12h`. History takes 1–100 runs,
@@ -612,7 +616,7 @@ percentiles are 50–100, limit margin is 1–4. Retention values must be positi
 the host interval is from 5 s to 5 min; process names are non-empty and contain
 no `/`. The names are the processes aq counts as agents when it measures memory,
 in `aq top --sessions` and when it looks for the agent process a command was
-started from (`openclaude` is OpenClaude, `opencode` is OpenCode). OpenClaude
+started from (`openclaude` is OpenClaude, `opencode` is OpenCode, and `pi` is Pi). OpenClaude
 gives its process this name through the terminal title; with
 `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` set the process stays `node`, and aq does
 not count it as an agent. OpenCode V2 runs one shared background service for
@@ -889,7 +893,7 @@ go to the operator (see below).
 
 The client detects the session from the agent process aq was started from (a
 process named in `stats.agent_processes`: Codex, Claude Code, OpenClaude,
-OpenCode). First the agent's own identity variable, absent from the agent's
+OpenCode, Pi). First the agent's own identity variable, absent from the agent's
 start environment or different there (Codex `CODEX_THREAD_ID`, Claude
 `CLAUDE_CODE_SESSION_ID`, OpenCode `OPENCODE_SESSION_ID`), then that agent's
 session file (`~/.claude/sessions/<pid>.json`,
@@ -942,7 +946,7 @@ command = ["pi", "send", "{session}", "{text}"]
 ```
 
 If there is at least one `[[agents]]`, the list **replaces** the defaults
-entirely: `codex` (push), `claude` and `opencode` (`client-wait`). A config
+entirely: `codex` (push), `claude`, `opencode` and `pi` (`client-wait`). A config
 with its own list needs an entry for OpenCode too (`identity_env =
 "OPENCODE_SESSION_ID"`, `delivery = "client-wait"`); the installer prints a
 hint while it is missing. The command is argv with no shell; `{event_id}`,
@@ -1026,6 +1030,46 @@ in the example config list the thresholds.
 If a `/tmp` scan stays in progress for two scan intervals, the daemon logs
 one warning for that scan. The interval is set by `tmp.scan_interval`.
 
+## Pi
+
+Install [Pi](https://pi.dev/) separately. The aq installer puts the skill in
+`~/.pi/agent/skills/aq` and the session extension in
+`~/.pi/agent/extensions/agent-queue`. Start a new Pi session or run
+`/reload` so Pi loads the files.
+
+The default aq config includes Pi. If your config explicitly lists
+`stats.agent_processes`, add `"pi"` to it. If it defines its own
+`[[agents]]` list, add this entry at the top level, before the next
+unrelated table:
+
+```toml
+[[agents]]
+name = "pi"
+identity_env = "PI_SESSION_ID"
+delivery = "client-wait"
+```
+
+With the extension active, `aq top --sessions` shows session information
+alongside Pi's memory and swap. The extension records only the current
+session's ID, name, cwd and activity status along with its process identity
+in `pi-sessions/` next to the aq socket. Without the extension Pi still
+counts toward agent memory. The session extension uses `AQ_RUNTIME_DIR`
+or defaults to `$XDG_RUNTIME_DIR/agent-queue`.
+
+Run aq commands from Pi's shell as usual. `aq submit` and `aq reserve`
+associate items with the current session, and `aq list --mine` shows them.
+Use `aq wait ID` to collect the result. Pi's client-wait delivery does not
+start a new Pi turn.
+
+To use Pi's builtin MCP client, register aq and let it access the same
+config and runtime directory as the shell. With direct exposure, tools
+include `mcp__aq__queue_submit`. The same session extension identifies
+both CLI and MCP requests.
+
+```sh
+pi mcp add aq --exposure direct -- "$HOME/.local/bin/aq" mcp
+```
+
 ## MCP
 
 The same binary works as a stdio MCP server; the daemon must be started
@@ -1107,7 +1151,8 @@ hooks, and aq ships none for it. The matcher is `Bash` in both hook fragments;
 Codex requires you to trust the new definition through `/hooks`.
 The aq skill ([Claude](../deploy/skills/claude/aq/SKILL.md),
 [Codex](../deploy/skills/codex/aq/SKILL.md),
-[OpenCode](../deploy/skills/opencode/aq/SKILL.md))
+[OpenCode](../deploy/skills/opencode/aq/SKILL.md),
+[Pi](../deploy/skills/pi/aq/SKILL.md))
 describes how an agent should work with aq: what counts as heavy, how to
 estimate memory, when to `submit` and when to `reserve` with a stand, how to get
 the result and clean up after itself. OpenCode also reads `~/.claude/skills`,

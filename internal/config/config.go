@@ -40,6 +40,7 @@ type ReservationsConfig struct {
 const (
 	DeliveryPush       = "push"
 	DeliveryClientWait = "client-wait"
+	PiIdentityEnv      = "PI_SESSION_ID"
 )
 
 type AgentConfig struct {
@@ -145,16 +146,21 @@ const gib = uint64(1) << 30
 
 func Default() Config {
 	return Config{
-		Profiles:            ProfilesConfig{10, 90, 90, 1.2},
-		Scheduler:           SchedulerConfig{true},
-		Retention:           RetentionConfig{7 * 24 * time.Hour, 5 * gib, 90 * 24 * time.Hour, 30 * 24 * time.Hour, 2 * 24 * time.Hour},
-		Stats:               StatsConfig{30 * time.Second, []string{"claude", "openclaude", "codex", "opencode"}},
-		Disk:                DiskConfig{50 * gib, 10 * time.Minute},
-		TmpScan:             TmpScanConfig{10 * time.Minute, 24 * time.Hour, 70, 2 * gib},
-		Sessions:            SessionsConfig{12 * time.Hour, 6 * gib, 3},
-		Host:                HostAlertsConfig{75},
-		Alerts:              AlertsConfig{10 * time.Minute},
-		Agents:              []AgentConfig{{"codex", "CODEX_THREAD_ID", DeliveryPush, []string{"codex", "queue", "--thread", "{session}", "--message", "{text}"}}, {"claude", "CLAUDE_CODE_SESSION_ID", DeliveryClientWait, nil}, {"opencode", "OPENCODE_SESSION_ID", DeliveryClientWait, nil}},
+		Profiles:  ProfilesConfig{10, 90, 90, 1.2},
+		Scheduler: SchedulerConfig{true},
+		Retention: RetentionConfig{7 * 24 * time.Hour, 5 * gib, 90 * 24 * time.Hour, 30 * 24 * time.Hour, 2 * 24 * time.Hour},
+		Stats:     StatsConfig{30 * time.Second, []string{"claude", "openclaude", "codex", "opencode", "pi"}},
+		Disk:      DiskConfig{50 * gib, 10 * time.Minute},
+		TmpScan:   TmpScanConfig{10 * time.Minute, 24 * time.Hour, 70, 2 * gib},
+		Sessions:  SessionsConfig{12 * time.Hour, 6 * gib, 3},
+		Host:      HostAlertsConfig{75},
+		Alerts:    AlertsConfig{10 * time.Minute},
+		Agents: []AgentConfig{
+			{"codex", "CODEX_THREAD_ID", DeliveryPush, []string{"codex", "queue", "--thread", "{session}", "--message", "{text}"}},
+			{"claude", "CLAUDE_CODE_SESSION_ID", DeliveryClientWait, nil},
+			{"opencode", "OPENCODE_SESSION_ID", DeliveryClientWait, nil},
+			{"pi", PiIdentityEnv, DeliveryClientWait, nil},
+		},
 		Notify:              NotifyConfig{time.Second, 5 * time.Minute, 30 * time.Second, 24 * time.Hour, 10 * time.Minute, 5 * time.Minute},
 		Webhook:             WebhookConfig{Timeout: 10 * time.Second, Format: WebhookFormatAQ},
 		Hook:                HookConfig{Patterns: []string{`(^|[\s;&|(])(pytest|py\.test)\b.*\s(-n|--numprocesses)(\s|=)`, `(^|[\s;&|(])docker\s+compose\b.*\s(up|run)\b`, `(^|[\s;&|(])docker-compose\b.*\s(up|run)\b`, `(^|[\s;&|(])docker\s+run\b`}},

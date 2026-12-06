@@ -316,7 +316,13 @@ background service runs the tools of all OpenCode sessions; the scan groups
 every process under the topmost agent in its ancestry, so the service is one
 row with everything it started and each terminal app outside another agent is
 a row of its own. `opencode-pty` is not an agent (the match is exact) and is
-part of the service row while it is its child.
+part of the service row while it is its child. Pi uses the process name `pi`.
+The bundled extension publishes an atomic `<pid>.json` record in
+`pi-sessions/` alongside the aq socket. It includes the current session ID,
+display name, working directory, status, status timestamp and kernel process
+start ticks. aq requires the exact start ticks for these records. The
+extension replaces the record when the session changes, updates activity at
+agent start and final settlement, and removes the record on shutdown.
 The process scan captures start time before reading process details
 and verifies it after reading memory and cwd. It drops changed identities
 before grouping processes into sessions. Successful samples replace the
@@ -343,7 +349,10 @@ identity variable the service inherited from an outer agent can file an
 OpenCode command under that agent's session, or make it ambiguous (exit 64);
 without the adapter such a command is `cli` even with the variable, and an MCP
 call that relies on the metadata below is refused with `session identity
-unknown`.
+unknown`. Pi uses the same ancestor lookup for the shell and builtin MCP
+stdio server, via the extension's record and the adapter tagged
+`PI_SESSION_ID`. Each MCP request reads the current record, so a session
+switch does not keep the previous identity. Pi uses client-wait delivery.
 
 A CLI command resolves its identity once, when it starts; each MCP call
 resolves its own. The `aq mcp` process is started by the agent harness and

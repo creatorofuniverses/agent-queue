@@ -23,7 +23,7 @@ func TestInstallHints(t *testing.T) {
 			"      add one with identity_env = \"OPENCODE_SESSION_ID\" and delivery = \"client-wait\", or OpenCode's commands belong to cli and its MCP submissions are rejected with \"session identity unknown\".\n"
 		twoAdapters = "hint: [[agents]] in " + path + " has 2 adapters with identity_env = \"OPENCODE_SESSION_ID\".\n" +
 			"      keep exactly one, or OpenCode's MCP submissions are rejected with \"session identity unknown\".\n"
-		all        = "[stats]\nagent_processes = [\"claude\", \"openclaude\", \"codex\", \"opencode\"]\n"
+		all        = "[stats]\nagent_processes = [\"claude\", \"openclaude\", \"codex\", \"opencode\", \"pi\"]\n"
 		allButName = "[stats]\nagent_processes = [\"claude\", \"codex\"]\n"
 	)
 	tests := []struct {
@@ -31,20 +31,20 @@ func TestInstallHints(t *testing.T) {
 		want, not    []string
 	}{
 		{"default config", "[stats]\nsample_interval = \"30s\"\n", nil, []string{"hint:"}},
-		{"a list of its own without both names", allButName, []string{noOpenClaude, noOpenCode}, []string{"[[agents]]"}},
+		{"a list of its own without both names", allButName, []string{noOpenClaude, noOpenCode, "does not list pi"}, []string{"[[agents]]"}},
 		{"names only in a comment", "[stats]\nagent_processes = [\"claude\", \"codex\"] # \"openclaude\", \"opencode\"\n", []string{noOpenClaude, noOpenCode}, nil},
 		{"a name counts as a whole string", "[stats]\nagent_processes = [\"claude\", \"openclaude-preview\", \"opencode-preview\"]\n", []string{noOpenClaude, noOpenCode}, nil},
 		{"a quoted key", "[stats]\n\"agent_processes\" = [\"claude\", \"openclaude\", \"codex\"]\n", []string{noOpenCode}, []string{"does not list openclaude"}},
 		{"an empty list of names", "[stats]\nagent_processes = []\n", []string{noOpenClaude, noOpenCode}, nil},
-		{"own adapters without the OpenCode one", all + "\n[[agents]]\nname = \"claude\"\nidentity_env = \"CLAUDE_CODE_SESSION_ID\"\n", []string{noAdapter}, []string{"agent_processes"}},
+		{"own adapters without the OpenCode one", all + "\n[[agents]]\nname = \"claude\"\nidentity_env = \"CLAUDE_CODE_SESSION_ID\"\n", []string{noAdapter, "has no adapter for Pi"}, []string{"agent_processes"}},
 		{"agents = [] keeps the default adapters", "agents = []\n", nil, []string{"hint:"}},
 		{"agents = [] and a list of its own", "agents = []\n" + allButName, []string{noOpenClaude, noOpenCode}, []string{"[[agents]]"}},
 		{"a header with a quoted key", "[[\"agents\"]]\nname = \"claude\"\nidentity_env = \"CLAUDE_CODE_SESSION_ID\"\n", []string{noAdapter}, nil},
 		{"a command that contains the assignment", "[[agents]]\nname = \"codex\"\nidentity_env = \"CODEX_THREAD_ID\"\ndelivery = \"push\"\ncommand = [\"codex\", \"identity_env = 'OPENCODE_SESSION_ID'\", \"{session}\", \"{text}\"]\n", []string{noAdapter}, nil},
 		{"a longer variable name", all + "\n[[agents]]\nname = \"opencode\"\nidentity_env = \"OPENCODE_SESSION_ID_OLD\"\ndelivery = \"client-wait\"\n", []string{noAdapter}, nil},
 		{"a commented-out block", "# [[agents]]\n# name = \"claude\"\n# identity_env = \"CLAUDE_CODE_SESSION_ID\"\n", nil, []string{"hint:"}},
-		{"the adapter as an inline table", "agents = [ { name = 'opencode', identity_env = 'OPENCODE_SESSION_ID', delivery = 'client-wait' } ]\n", nil, []string{"hint:"}},
-		{"two adapters on the variable", "[[agents]]\nname = \"opencode\"\nidentity_env = \"OPENCODE_SESSION_ID\"\ndelivery = \"client-wait\"\n\n[[agents]]\nname = \"opencode2\"\nidentity_env = \"OPENCODE_SESSION_ID\"\ndelivery = \"client-wait\"\n", []string{twoAdapters}, []string{"has no adapter"}},
+		{"the adapter as an inline table", "agents = [ { name = 'opencode', identity_env = 'OPENCODE_SESSION_ID', delivery = 'client-wait' } ]\n", nil, []string{"has no adapter for OpenCode"}},
+		{"two adapters on the variable", "[[agents]]\nname = \"opencode\"\nidentity_env = \"OPENCODE_SESSION_ID\"\ndelivery = \"client-wait\"\n\n[[agents]]\nname = \"opencode2\"\nidentity_env = \"OPENCODE_SESSION_ID\"\ndelivery = \"client-wait\"\n", []string{twoAdapters}, []string{"has no adapter for OpenCode"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -121,7 +121,7 @@ func Run(ctx context.Context, paths config.Paths, cfg config.Config, exec platfo
 	d := &server{
 		host: host, opts: opts, sched: sched, st: st, paths: paths, tmp: tmp, router: router, outbox: outbox, cfg: cfg, initialUsageDone: initialUsageDone,
 		lastDisk:      &atomic.Pointer[DiskRate]{},
-		sessionReader: agentsess.Reader{Sources: agentsess.Sources(home), ProcRoot: "/proc"},
+		sessionReader: agentsess.NewReader(home, paths.RuntimeDir),
 		lastSessions:  &atomic.Pointer[[]agentsess.Session]{},
 		lastTmp:       &atomic.Pointer[tmpscan.Report]{},
 		alerts:        newAlertSet(cfg),

@@ -230,7 +230,7 @@ func (c *cmdCtx) parseItemID(fs *flag.FlagSet, args []string) (string, error) {
 
 // paths resolves directories from the injected env (AQ_STATE_DIR, AQ_RUNTIME_DIR, AQ_CONFIG).
 func (c *cmdCtx) paths() (config.Paths, error) {
-	p := config.Paths{StateDir: c.env("AQ_STATE_DIR"), RuntimeDir: c.env("AQ_RUNTIME_DIR"), ConfigFile: c.env("AQ_CONFIG"),
+	p := config.Paths{StateDir: c.env("AQ_STATE_DIR"), RuntimeDir: config.RuntimeDirFor(c.env("AQ_RUNTIME_DIR"), c.env("XDG_RUNTIME_DIR")), ConfigFile: c.env("AQ_CONFIG"),
 		SliceLockDir: config.SliceLockDirFor(c.env("XDG_RUNTIME_DIR"))}
 	if p.StateDir == "" || p.ConfigFile == "" {
 		home := c.env("HOME")
@@ -245,11 +245,7 @@ func (c *cmdCtx) paths() (config.Paths, error) {
 		}
 	}
 	if p.RuntimeDir == "" {
-		xdg := c.env("XDG_RUNTIME_DIR")
-		if xdg == "" {
-			return p, errors.New("XDG_RUNTIME_DIR is not set; set AQ_RUNTIME_DIR")
-		}
-		p.RuntimeDir = filepath.Join(xdg, "agent-queue")
+		return p, errors.New("XDG_RUNTIME_DIR is not set; set AQ_RUNTIME_DIR")
 	}
 	return p, nil
 }

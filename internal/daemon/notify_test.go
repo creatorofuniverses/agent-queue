@@ -93,8 +93,14 @@ func TestPingReportsAdapters(t *testing.T) {
 	e.start(t)
 	var p pingResult
 	e.call(t, "ping", nil, &p)
-	if len(p.Adapters) != 3 || p.Adapters[0].OK || !p.Adapters[1].OK || !p.Adapters[2].OK || p.Webhook.Configured {
+	if len(p.Adapters) != len(e.cfg.Agents) || p.Webhook.Configured {
 		t.Fatal(p)
+	}
+	for i, got := range p.Adapters {
+		want := e.cfg.Agents[i]
+		if got.Name != want.Name || got.Delivery != want.Delivery || got.OK != (i != 0) {
+			t.Errorf("adapter %s: %+v", want.Name, got)
+		}
 	}
 }
 func TestTwoSessionsOnlyOwnEvents(t *testing.T) {

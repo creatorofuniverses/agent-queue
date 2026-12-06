@@ -62,7 +62,7 @@ var helps = map[string]cmdHelp{
 	"daemon":  {"aq daemon", "run the scheduler daemon (normally started by systemd)", "", nil},
 	"ack":     {"aq ack [--json] EVENT_ID", "acknowledge a session event", "", nil},
 	"hook":    {"aq hook pretooluse", "agent PreToolUse hook: hints to queue heavy commands", "", nil},
-	"mcp":     {"aq mcp", "serve the aq tools to an agent over MCP stdio", "", nil},
+	"mcp":     {"aq mcp", "serve the aq tools to an agent over MCP stdio", "Pi uses the aq extension's record to identify its session. With Pi's builtin MCP,\nregister aq with: pi mcp add aq -- aq mcp", nil},
 	"version": {"aq version", "print the version", "", nil},
 	"help":    {"aq help [COMMAND]", "show help", "", nil},
 }

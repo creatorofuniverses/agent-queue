@@ -369,3 +369,35 @@ func TestParentFrom(t *testing.T) {
 		t.Fatalf("no HOME: %+v", got)
 	}
 }
+
+func TestDetectIdentityUnderPi(t *testing.T) {
+	dir := t.TempDir()
+	env := map[string]string{"AQ_RUNTIME_DIR": dir, "CODEX_THREAD_ID": "outer"}
+	parent := ParentFrom(config.Default(), envOf(env))
+	parent.Self = selfPID
+	parent.ProcRoot = writeTree(t, chain(
+		fakeProc{name: "bash", environ: env},
+		fakeProc{name: "pi", environ: env},
+		fakeProc{name: "codex", environ: noVars},
+	))
+	parent.Sessions.ProcRoot = parent.ProcRoot
+	pid := nearest + 1
+	file := filepath.Join(dir, "pi-sessions", strconv.Itoa(pid)+".json")
+	for _, tc := range []struct {
+		name, session string
+		procStart     int
+		want          Identity
+	}{
+		{"initial session", "pi-first", startTicks, Identity{"pi", "pi-first"}},
+		{"session switched in the same process", "pi-next", startTicks, Identity{"pi", "pi-next"}},
+		{"stale PID record", "pi-stale", startTicks - 1, Identity{"cli", ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mustWrite(t, file, fmt.Sprintf(`{"pid":%d,"sessionId":%q,"procStart":"%d"}`, pid, tc.session, tc.procStart))
+			got, err := DetectIdentity(parent, config.Default().Agents, envOf(env), "", "")
+			if err != nil || got != tc.want {
+				t.Fatalf("DetectIdentity() = %v, %v; want %v", got, err, tc.want)
+			}
+		})
+	}
+}

@@ -81,6 +81,11 @@ name = "opencode"
 identity_env = "OPENCODE_SESSION_ID"
 delivery = "client-wait"
 
+[[agents]]
+name = "pi"
+identity_env = "PI_SESSION_ID"
+delivery = "client-wait"
+
 [webhook]
 # An empty URL disables operator alerts. The token is read on every attempt.
 url = ""
@@ -123,9 +128,9 @@ samples_full_res = "2d"
 [stats]
 # Host sampling period and agent process names: Claude Code (claude), OpenClaude
 # (openclaude), Codex (codex) and OpenCode (opencode: its shared background service
-# and each of its terminals; opencode-pty is not an agent).
+# and each of its terminals; opencode-pty is not an agent), and Pi (pi).
 sample_interval = "30s"
-agent_processes = ["claude", "openclaude", "codex", "opencode"]
+agent_processes = ["claude", "openclaude", "codex", "opencode", "pi"]
 
 [disk]
 # Disk-write alarm: fires when the host writes at least this many bytes per

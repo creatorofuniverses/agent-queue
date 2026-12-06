@@ -37,7 +37,7 @@ func cmdInstallHints(c *cmdCtx, args []string) error {
 	return nil
 }
 
-// installHints is what the config lacks for OpenClaude and OpenCode, one hint
+// installHints is what the config lacks for OpenClaude, OpenCode and Pi, one hint
 // of two lines each. A process name counts only as a whole string, as aq
 // matches process names. The OpenCode adapter is one whose identity_env is
 // opencodeIdentityEnv, and only one: two give an OpenCode call no session, as
@@ -51,6 +51,7 @@ func installHints(cfg config.Config, path string) []string {
 	for _, h := range []struct{ name, without string }{
 		{"openclaude", "OpenClaude's sessions are not counted and its commands belong to cli or to the session of an agent it was started from"},
 		{"opencode", "OpenCode's processes are not counted and its commands are identified by the environment alone: an inherited variable of another agent can file them under that agent's session"},
+		{"pi", "Pi's processes are not counted and aq cannot find the session of its Pi ancestor"},
 	} {
 		if !listed[h.name] {
 			hints = append(hints,
@@ -58,14 +59,12 @@ func installHints(cfg config.Config, path string) []string {
 				fmt.Sprintf("      add it, or %s.\n", h.without))
 		}
 	}
-	var opencode int
+	adapters := map[string]int{}
 	for _, a := range cfg.Agents {
-		if a.IdentityEnv == opencodeIdentityEnv {
-			opencode++
-		}
+		adapters[a.IdentityEnv]++
 	}
 	const unknown = `rejected with "session identity unknown".`
-	switch opencode {
+	switch opencode := adapters[opencodeIdentityEnv]; opencode {
 	case 0:
 		hints = append(hints,
 			fmt.Sprintf("hint: [[agents]] in %s has no adapter for OpenCode.\n", path),
@@ -75,6 +74,17 @@ func installHints(cfg config.Config, path string) []string {
 		hints = append(hints,
 			fmt.Sprintf("hint: [[agents]] in %s has %d adapters with identity_env = %q.\n", path, opencode, opencodeIdentityEnv),
 			fmt.Sprintf("      keep exactly one, or OpenCode's MCP submissions are %s\n", unknown))
+	}
+	switch pi := adapters[config.PiIdentityEnv]; pi {
+	case 0:
+		hints = append(hints,
+			fmt.Sprintf("hint: [[agents]] in %s has no adapter for Pi.\n", path),
+			fmt.Sprintf("      add one with identity_env = %q and delivery = %q to associate Pi's commands with its session.\n", config.PiIdentityEnv, config.DeliveryClientWait))
+	case 1:
+	default:
+		hints = append(hints,
+			fmt.Sprintf("hint: [[agents]] in %s has %d adapters with identity_env = %q.\n", path, pi, config.PiIdentityEnv),
+			"      keep exactly one to associate Pi's commands with its session.\n")
 	}
 	return hints
 }
