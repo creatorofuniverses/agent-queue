@@ -27,6 +27,8 @@ func TestInstallHints(t *testing.T) {
 			"      add it, or Antigravity's processes are not counted and its commands are identified by the environment alone: an inherited variable of another agent can file them under that agent's session.\n"
 		noAgyAdapter = "hint: [[agents]] in " + path + " has no adapter for Antigravity.\n" +
 			"      add one with name = \"agy\", identity_env = \"ANTIGRAVITY_CONVERSATION_ID\" and delivery = \"client-wait\" to associate Antigravity's commands with its session.\n"
+		noAgyAdapterTaken = "hint: [[agents]] in " + path + " has no adapter for Antigravity.\n" +
+			"      add one with a unique name, identity_env = \"ANTIGRAVITY_CONVERSATION_ID\" and delivery = \"client-wait\" (or update the existing \"agy\" adapter) to associate Antigravity's commands with its session.\n"
 		twoAgyAdapters = "hint: [[agents]] in " + path + " has 2 adapters with identity_env = \"ANTIGRAVITY_CONVERSATION_ID\".\n" +
 			"      keep exactly one to associate Antigravity's commands with its session.\n"
 		all        = "[stats]\nagent_processes = [\"claude\", \"openclaude\", \"codex\", \"opencode\", \"pi\", \"agy\"]\n"
@@ -52,6 +54,7 @@ func TestInstallHints(t *testing.T) {
 		{"the adapter as an inline table", "agents = [ { name = 'opencode', identity_env = 'OPENCODE_SESSION_ID', delivery = 'client-wait' } ]\n", nil, []string{"has no adapter for OpenCode"}},
 		{"two adapters on the variable", "[[agents]]\nname = \"opencode\"\nidentity_env = \"OPENCODE_SESSION_ID\"\ndelivery = \"client-wait\"\n\n[[agents]]\nname = \"opencode2\"\nidentity_env = \"OPENCODE_SESSION_ID\"\ndelivery = \"client-wait\"\n", []string{twoAdapters}, []string{"has no adapter for OpenCode"}},
 		{"two adapters on the agy variable", all + "\n[[agents]]\nname = \"agy\"\nidentity_env = \"ANTIGRAVITY_CONVERSATION_ID\"\ndelivery = \"client-wait\"\n\n[[agents]]\nname = \"agy2\"\nidentity_env = \"ANTIGRAVITY_CONVERSATION_ID\"\ndelivery = \"client-wait\"\n", []string{twoAgyAdapters}, []string{"has no adapter for Antigravity"}},
+		{"adapter name agy already used with another variable", all + "\n[[agents]]\nname = \"agy\"\nidentity_env = \"CUSTOM_SESSION_ID\"\ndelivery = \"client-wait\"\n", []string{noAgyAdapterTaken}, []string{`name = "agy"`}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

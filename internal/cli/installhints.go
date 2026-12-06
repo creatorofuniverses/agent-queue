@@ -61,8 +61,10 @@ func installHints(cfg config.Config, path string) []string {
 		}
 	}
 	adapters := map[string]int{}
+	adapterNames := map[string]bool{}
 	for _, a := range cfg.Agents {
 		adapters[a.IdentityEnv]++
+		adapterNames[a.Name] = true
 	}
 	const unknown = `rejected with "session identity unknown".`
 	switch opencode := adapters[opencodeIdentityEnv]; opencode {
@@ -89,9 +91,13 @@ func installHints(cfg config.Config, path string) []string {
 	}
 	switch agy := adapters[config.AgyIdentityEnv]; agy {
 	case 0:
+		action := fmt.Sprintf("      add one with name = \"agy\", identity_env = %q and delivery = %q to associate Antigravity's commands with its session.\n", config.AgyIdentityEnv, config.DeliveryClientWait)
+		if adapterNames["agy"] {
+			action = fmt.Sprintf("      add one with a unique name, identity_env = %q and delivery = %q (or update the existing \"agy\" adapter) to associate Antigravity's commands with its session.\n", config.AgyIdentityEnv, config.DeliveryClientWait)
+		}
 		hints = append(hints,
 			fmt.Sprintf("hint: [[agents]] in %s has no adapter for Antigravity.\n", path),
-			fmt.Sprintf("      add one with name = \"agy\", identity_env = %q and delivery = %q to associate Antigravity's commands with its session.\n", config.AgyIdentityEnv, config.DeliveryClientWait))
+			action)
 	case 1:
 	default:
 		hints = append(hints,
