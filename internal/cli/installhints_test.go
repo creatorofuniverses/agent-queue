@@ -26,7 +26,7 @@ func TestInstallHints(t *testing.T) {
 		noAgy = "hint: agent_processes in " + path + " does not list agy.\n" +
 			"      add it, or Antigravity's processes are not counted and its commands are identified by the environment alone: an inherited variable of another agent can file them under that agent's session.\n"
 		noAgyAdapter = "hint: [[agents]] in " + path + " has no adapter for Antigravity.\n" +
-			"      add one with identity_env = \"ANTIGRAVITY_CONVERSATION_ID\" and delivery = \"client-wait\" to associate Antigravity's commands with its session.\n"
+			"      add one with name = \"agy\", identity_env = \"ANTIGRAVITY_CONVERSATION_ID\" and delivery = \"client-wait\" to associate Antigravity's commands with its session.\n"
 		twoAgyAdapters = "hint: [[agents]] in " + path + " has 2 adapters with identity_env = \"ANTIGRAVITY_CONVERSATION_ID\".\n" +
 			"      keep exactly one to associate Antigravity's commands with its session.\n"
 		all        = "[stats]\nagent_processes = [\"claude\", \"openclaude\", \"codex\", \"opencode\", \"pi\", \"agy\"]\n"

@@ -91,7 +91,7 @@ func installHints(cfg config.Config, path string) []string {
 	case 0:
 		hints = append(hints,
 			fmt.Sprintf("hint: [[agents]] in %s has no adapter for Antigravity.\n", path),
-			fmt.Sprintf("      add one with identity_env = %q and delivery = %q to associate Antigravity's commands with its session.\n", config.AgyIdentityEnv, config.DeliveryClientWait))
+			fmt.Sprintf("      add one with name = \"agy\", identity_env = %q and delivery = %q to associate Antigravity's commands with its session.\n", config.AgyIdentityEnv, config.DeliveryClientWait))
 	case 1:
 	default:
 		hints = append(hints,
