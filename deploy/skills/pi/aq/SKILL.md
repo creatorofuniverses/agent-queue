@@ -6,8 +6,8 @@ description: Use before running heavy work such as full test suites, builds, and
 # Run heavy work through aq
 
 Use aq for work likely to exceed about 1 GiB or a few minutes, and for work that
-starts containers. Short commands, focused tests and read-only Docker inventory
-can run directly.
+starts containers. Use this skill to recognize heavy work in Pi. Short
+commands, focused tests and read-only Docker inventory can run directly.
 
 Use a stable workload name such as `tests` or `build-web`. Run
 `aq profile show NAME` first. With usable history, omit `--memory` to use the
@@ -43,8 +43,8 @@ From Pi, use the aq CLI normally. With Pi's builtin MCP server configured
 for aq, the same commands are available as MCP tools. The aq extension
 supplies the session identity through a PID record, so omit explicit
 `client` and `session_id` for both paths. If ownership is missing, check
-that the aq extension is loaded and that the aq config lists the `pi`
-process and its `PI_SESSION_ID` adapter. The MCP launch must use the same
+that `/reload` loads the aq session extension and that the aq config lists
+the `pi` process and its `PI_SESSION_ID` adapter. The MCP launch must use the same
 aq runtime directory as Pi.
 
 Run `aq help CMD` for flags and examples. A stopped daemon exits with code

@@ -22,9 +22,10 @@ absent() {
     grep -q "$1" "$2" || rc=$?
     [ "$rc" -eq 1 ] || { echo "'$1' in $2: grep exit $rc, want 1" >&2; exit 1; }
 }
-# The hint about the OpenCode and Antigravity adapters; grep takes [ literally only when escaped.
+# Adapter hints; grep takes [ literally only when escaped.
 adapter_hint='hint: \[\[agents\]\].*OpenCode'
 agy_adapter_hint='hint: \[\[agents\]\].*Antigravity'
+pi_adapter_hint='hint: \[\[agents\]\].*has no adapter for Pi'
 
 # A daemon with work in its queue is listed before the restart, which proceeds.
 mkdir -p "$T/bin"
@@ -40,8 +41,9 @@ test -f "$T/units/aq.service"
 absent "hint: agent_processes" "$T/out"
 absent "$adapter_hint" "$T/out"
 absent "$agy_adapter_hint" "$T/out"
+absent "$pi_adapter_hint" "$T/out"
 grep -q "hooks are opt-in" "$T/out"
-grep -q "OpenCode and Antigravity have no hook" "$T/out"
+grep -q "OpenCode, Pi and Antigravity have no hook" "$T/out"
 
 # The real binary now answers "daemon not running" (69) for $T/run: no warning.
 run 2>"$T/err"
@@ -115,6 +117,7 @@ grep -q "does not list openclaude" "$T/out"
 grep -q "OpenClaude's sessions are not counted" "$T/out"
 grep -q "does not list opencode" "$T/out"
 grep -q "OpenCode's processes are not counted" "$T/out"
+grep -q "does not list pi" "$T/out"
 grep -q "does not list agy" "$T/out"
 grep -q "Antigravity's processes are not counted" "$T/out"
 grep -q 'agent_processes = \["claude", "codex"\]' "$T/conf/config.toml"
@@ -196,6 +199,18 @@ printf '\n[[agents]]\nname = "opencode"\nidentity_env = "OPENCODE_SESSION_ID"\nd
 run >"$T/out"
 absent "$adapter_hint" "$T/out"
 absent "$agy_adapter_hint" "$T/out"
+# The former Pi push example occupies the default adapter name. Keep the
+# config intact and guide the user to a replacement or a distinct name.
+printf '\n[[agents]]\nname = "pi"\nidentity_env = "PI_SESSION"\ndelivery = "push"\ncommand = ["pi", "send", "{session}", "{text}"]\n' >> "$T/conf/config.toml"
+cp "$T/conf/config.toml" "$T/before-pi-hint.toml"
+run >"$T/out"
+grep -q "$pi_adapter_hint" "$T/out"
+grep -q 'with a unique name, identity_env = "PI_SESSION_ID"' "$T/out"
+absent 'add one with name = "pi"' "$T/out"
+cmp "$T/before-pi-hint.toml" "$T/conf/config.toml"
+printf '\n[[agents]]\nname = "pi-local"\nidentity_env = "PI_SESSION_ID"\ndelivery = "client-wait"\n' >> "$T/conf/config.toml"
+run >"$T/out"
+absent "$pi_adapter_hint" "$T/out"
 # The header may be indented or spaced out.
 printf '[stats]\nagent_processes = ["claude", "openclaude", "codex", "opencode", "pi", "agy"]\n\n  [[ agents ]]\nname = "claude"\nidentity_env = "CLAUDE_CODE_SESSION_ID"\n' > "$T/conf/config.toml"
 run >"$T/out"

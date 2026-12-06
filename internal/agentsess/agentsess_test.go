@@ -211,6 +211,41 @@ func TestReadFirstSourceWins(t *testing.T) {
 	}
 }
 
+func TestPiRecordTakesPrecedenceOnlyWithExactStart(t *testing.T) {
+	home, runtime := t.TempDir(), t.TempDir()
+	r := NewReader(home, runtime)
+	r.ProcRoot = procDir(t, "5", 50, true)
+	piDir := filepath.Join(runtime, "pi-sessions")
+	claudeDir := filepath.Join(home, ".openclaude", "sessions")
+	for _, dir := range []string{piDir, claudeDir} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claudeRecord := `{"pid":5,"sessionId":"oc","startedAt":1000000500}`
+	if err := os.WriteFile(filepath.Join(claudeDir, "5.json"), []byte(claudeRecord), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, piRecord, wantID, wantDir string
+	}{
+		{"exact start wins", `{"pid":5,"sessionId":"pi","procStart":"50"}`, "pi", piDir},
+		{"startedAt alone does not shadow a verified record", `{"pid":5,"sessionId":"pi","startedAt":1000000500}`, "oc", claudeDir},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(filepath.Join(piDir, "5.json"), []byte(tc.piRecord), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if src, info, ok := r.Lookup(5); !ok || src.Dir != tc.wantDir || info.SessionID != tc.wantID {
+				t.Fatalf("Lookup(5) = %+v, %+v, %v; want session %q from %q", src, info, ok, tc.wantID, tc.wantDir)
+			}
+			if got := r.Read(); len(got) != 1 || got[5].SessionID != tc.wantID {
+				t.Fatalf("Read() = %+v; want session %q for PID 5", got, tc.wantID)
+			}
+		})
+	}
+}
+
 func TestLookupUnverified(t *testing.T) {
 	dir, proc := t.TempDir(), procDir(t, "6", 50, true)
 	// pid 5 has no file; pid 6 has one that started long before the process.

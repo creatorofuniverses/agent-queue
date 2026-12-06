@@ -107,7 +107,7 @@ func TestListMineShowsEvents(t *testing.T) {
 		return []daemon.ItemView{{ID: "i", Events: []daemon.EventView{{ID: "e", Kind: model.EventTaskFinished, Status: model.EventSent}}}}, nil
 	})
 	code, _, err := h.run("list", "--mine")
-	if code != 64 || !strings.Contains(err, "--mine needs a session") {
+	if code != 64 || !strings.Contains(err, "--mine needs a session") || !strings.Contains(err, "load the aq session extension") {
 		t.Fatal(code, err)
 	}
 	h.vars["CLAUDE_CODE_SESSION_ID"] = "c"

@@ -74,8 +74,8 @@ just install
   to `~/.config/opencode/skills/aq` and `deploy/skills/agy/aq` to
   `~/.gemini/config/skills/aq` (the paths can be changed with
   `CLAUDE_SKILLS`/`CODEX_SKILLS`/`OPENCLAUDE_SKILLS`/`OPENCODE_SKILLS`/`AGY_SKILLS`; an
-  empty value means do not install); hooks are set up separately, and OpenCode
-  and Antigravity have no hook;
+  empty value means do not install). The reminder hooks for Claude Code, OpenClaude
+  and Codex are set up separately;
 - installs the Pi skill and aq extension under `~/.pi/agent`
   (`PI_CODING_AGENT_DIR` can set another directory or skip both with an empty value);
 - if linger is off, prints a hint: without `loginctl enable-linger $USER`
@@ -1077,7 +1077,9 @@ start a new Pi turn.
 To use Pi's builtin MCP client, register aq and let it access the same
 config and runtime directory as the shell. With direct exposure, tools
 include `mcp__aq__queue_submit`. The same session extension identifies
-both CLI and MCP requests.
+both CLI and MCP requests. If a command or MCP call reports a missing session,
+check that `/reload` loads the aq session extension and that aq has the `pi`
+process name and an adapter on `PI_SESSION_ID`.
 
 ```sh
 pi mcp add aq --exposure direct -- "$HOME/.local/bin/aq" mcp
@@ -1141,9 +1143,9 @@ a call is still answered `session identity unknown`, `queue_submit` and
 config (`opencode` by default) and `session_id` from the tool shell's
 `$OPENCODE_SESSION_ID`; `queue_list` has no `client`, pass `session_id` alone.
 `cwd` and `teardown_file` are absolute; queue_logs: tail 1..2000 (default 200),
-no follow. MCP does not wake an idle session: Claude Code, OpenCode and
-Antigravity still start `aq wait ID` in the background after submitting through
-MCP; Codex gets the daemon push.
+no follow. After an MCP submission, Claude Code, OpenCode and Antigravity
+start `aq wait ID` in the background. In Pi, run `aq wait ID` from its shell
+to collect the result. Codex receives a push from the daemon.
 
 ## Hook
 
@@ -1161,7 +1163,9 @@ into the client's settings by hand (do not overwrite existing hooks). The
 Claude fragment also suits OpenClaude (`~/.openclaude/settings.json`, same
 format). There is no hook for OpenCode (it has plugins, not `settings.json`
 hooks) or Antigravity (its `PreToolUse` hook requires a permission decision
-rather than an advisory-only context note), and aq ships none for them. The matcher is `Bash` in both hook fragments;
+rather than an advisory-only context note), and aq ships none for them. Pi
+uses the aq skill for queueing guidance. The matcher is `Bash` in both hook
+fragments.
 Codex requires you to trust the new definition through `/hooks`.
 The aq skill ([Claude](../deploy/skills/claude/aq/SKILL.md),
 [Codex](../deploy/skills/codex/aq/SKILL.md),

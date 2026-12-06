@@ -75,7 +75,8 @@ just install
   в `~/.config/opencode/skills/aq` и `deploy/skills/agy/aq` в
   `~/.gemini/config/skills/aq` (пути меняются через
   `CLAUDE_SKILLS`/`CODEX_SKILLS`/`OPENCLAUDE_SKILLS`/`OPENCODE_SKILLS`/`AGY_SKILLS`, пустое
-  значение — не ставить); хуки подключаются отдельно, у OpenCode и Antigravity хука нет;
+  значение — не ставить). Хуки для Claude Code, OpenClaude и Codex
+  подключаются отдельно;
 - ставит скилл и расширение aq для Pi в `~/.pi/agent`
   (`PI_CODING_AGENT_DIR` позволяет сменить каталог или пропустить оба при пустом значении);
 - если linger выключен, печатает подсказку: без `loginctl enable-linger $USER`
@@ -1078,6 +1079,8 @@ delivery = "client-wait"
 Для встроенного MCP клиента Pi зарегистрируйте aq с тем же конфигом и runtime
 каталогом, что и у шелла. В прямом режиме инструмент постановки задачи
 называется `mcp__aq__queue_submit`. CLI и MCP используют одну запись сессии.
+Если команда или вызов MCP не видит сессию, проверьте, что `/reload` загружает
+расширение aq и в конфиге есть процесс `pi` и адаптер на `PI_SESSION_ID`.
 
 ```sh
 pi mcp add aq --exposure direct -- "$HOME/.local/bin/aq" mcp
@@ -1139,9 +1142,10 @@ Mode (режим по умолчанию) или, при регистрации 
 из конфига (`opencode` по умолчанию) и `session_id` из `$OPENCODE_SESSION_ID`
 шелла инструментов; у `queue_list` аргумента `client` нет — передайте один
 `session_id`. `cwd` и `teardown_file` абсолютные; queue_logs: tail 1..2000
-(по умолчанию 200), без follow. MCP не будит простаивающую сессию: Claude Code,
-OpenCode и Antigravity всё ещё запускают `aq wait ID` фоном после постановки через MCP;
-Codex получает daemon push.
+(по умолчанию 200), без follow. После постановки через MCP Claude Code,
+OpenCode и Antigravity запускают `aq wait ID` в фоне. В Pi вызовите
+`aq wait ID` из его шелла, чтобы получить результат. Codex получает
+уведомление от демона.
 
 ## Хук
 
@@ -1158,9 +1162,9 @@ compose up/run, docker run. Он не обращается к демону, не
 подходит и OpenClaude (`~/.openclaude/settings.json`, тот же формат). Хука для
 OpenCode (у него плагины, а не хуки `settings.json`) и Antigravity (его
 `PreToolUse` требует явное решение о разрешении команды, а не чисто
-рекомендательный контекст) нет, и aq для них ничего
-не ставит. В обоих фрагментах хуков matcher `Bash`; Codex требует доверить новое
-определение через `/hooks`.
+рекомендательный контекст) нет, и aq для них ничего не ставит. В Pi
+выбирайте команды для очереди по скиллу aq. Оба фрагмента используют
+matcher `Bash`. В Codex подтвердите новое определение через `/hooks`.
 Скилл aq ([Claude](../deploy/skills/claude/aq/SKILL.md),
 [Codex](../deploy/skills/codex/aq/SKILL.md),
 [OpenCode](../deploy/skills/opencode/aq/SKILL.md),

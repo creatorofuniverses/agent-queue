@@ -99,7 +99,7 @@ install: build (check-idle "restarting")
         install_tree deploy/skills/pi/aq "{{ pi_agent_dir }}/skills"
         install_tree deploy/pi/agent-queue "{{ pi_agent_dir }}/extensions"
     fi
-    echo "hooks are opt-in: see deploy/hooks/claude-settings.json (Claude Code and OpenClaude, ~/.openclaude/settings.json) and deploy/hooks/codex-hooks.json; OpenCode and Antigravity have no hook"
+    echo "hooks are opt-in: see deploy/hooks/claude-settings.json (Claude Code and OpenClaude, ~/.openclaude/settings.json) and deploy/hooks/codex-hooks.json; OpenCode, Pi and Antigravity have no hook"
     {{ systemctl }} daemon-reload
     {{ systemctl }} enable aq.service
     # restart rather than start: a reinstall must pick up the new binary.

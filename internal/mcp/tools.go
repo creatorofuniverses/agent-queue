@@ -186,7 +186,7 @@ func toolError(err error) toolResult {
 // logsMaxBytes bounds queue_logs: one progress-bar "line" can be megabytes of agent context.
 const logsMaxBytes = 256 << 10
 
-const identityUnknown = "session identity unknown: pass client and session_id (CLAUDE_CODE_SESSION_ID / CODEX_THREAD_ID / OPENCODE_SESSION_ID / ANTIGRAVITY_CONVERSATION_ID of your session), or no_notify=true"
+const identityUnknown = "session identity unknown: pass client and session_id (CLAUDE_CODE_SESSION_ID / CODEX_THREAD_ID / OPENCODE_SESSION_ID / ANTIGRAVITY_CONVERSATION_ID of your session), or no_notify=true. In Pi, load the aq session extension."
 
 // anotherAdapterNeedsSession refuses another adapter named without a session_id under a
 // usable _meta. No session takes both settings, so the advice names them together:
@@ -367,7 +367,7 @@ func callTool(ctx context.Context, call Caller, parent client.Parent, agents []c
 					return toolError(err)
 				}
 				if id.SessionID == "" {
-					return toolError(errors.New("list: --mine needs a session (CODEX_THREAD_ID, CLAUDE_CODE_SESSION_ID, OPENCODE_SESSION_ID, ANTIGRAVITY_CONVERSATION_ID or --session)"))
+					return toolError(errors.New("list: --mine needs a session (CODEX_THREAD_ID, CLAUDE_CODE_SESSION_ID, OPENCODE_SESSION_ID, ANTIGRAVITY_CONVERSATION_ID or session_id). In Pi, load the aq session extension."))
 				}
 				a.SessionID = id.SessionID
 			}

@@ -118,8 +118,8 @@ one for OpenCode (into `~/.config/opencode/skills`), one for Pi
 queue a job, when to reserve resources for a container environment, and how to
 collect results. The installer never edits an existing config: when it lacks an
 entry for OpenCode, Pi or Antigravity, it prints a hint instead. Optional hooks remind an agent
-when it starts heavy work outside aq; they do not block commands. OpenCode and
-Antigravity have no hook.
+when it starts heavy work outside aq; they do not block commands. aq ships reminder
+hooks for Claude Code, OpenClaude and Codex.
 
 Follow the [notification setup](docs/guide.md#notifications) for completion delivery,
 and the [MCP](docs/guide.md#mcp) and [hook](docs/guide.md#hook) sections if you use them.

@@ -239,7 +239,7 @@ func TestMCPMetaSession(t *testing.T) {
 		{"7 _meta session with a line break", nil, nil, toolMeta("queue_submit", submitArgs(), sessionMeta("ses\nmeta")), noIdentity, "", nil, nil, ""},
 		{"7 _meta session that is a number", nil, nil, toolMeta("queue_submit", submitArgs(), sessionMeta(42)), noIdentity, "", nil, nil, ""},
 		{"8 no adapter with OPENCODE_SESSION_ID", noOpenCode, nil, toolMeta("queue_submit", submitArgs(), sessionMeta(meta)), noIdentity, "", nil, nil, ""},
-		{"8 queue_list mine without OPENCODE_SESSION_ID", noOpenCode, nil, toolMeta("queue_list", map[string]any{"mine": true}, sessionMeta(meta)), "--mine needs a session", "", nil, nil, ""},
+		{"8 queue_list mine without OPENCODE_SESSION_ID", noOpenCode, nil, toolMeta("queue_list", map[string]any{"mine": true}, sessionMeta(meta)), "--mine needs a session", "", nil, []string{"load the aq session extension"}, ""},
 		{"9 two adapters with OPENCODE_SESSION_ID", twoOpenCode, nil, toolMeta("queue_submit", submitArgs(), sessionMeta(meta)), noIdentity, "", nil, nil, ""},
 		{"9 queue_list mine with two adapters on OPENCODE_SESSION_ID", twoOpenCode, nil, toolMeta("queue_list", map[string]any{"mine": true}, sessionMeta(meta)), "--mine needs a session", "", nil, nil, ""},
 		{"10 ambiguous environment", nil, map[string]string{"CODEX_THREAD_ID": "parent", "CLAUDE_CODE_SESSION_ID": "mine"}, toolMeta("queue_submit", submitArgs(), sessionMeta(meta)), "", "submit", identity("opencode", meta), nil, ""},
@@ -443,8 +443,11 @@ func testMCPIdentityRequired(t *testing.T, env map[string]string) {
 		if tc.c != "" && (sent.ClientType != tc.c || sent.SessionID != tc.s) {
 			t.Fatal(env, tc, sent)
 		}
-		if !tc.ok && !strings.Contains(r["content"].([]any)[0].(map[string]any)["text"].(string), "session identity unknown") {
-			t.Fatal(r)
+		if !tc.ok {
+			msg := r["content"].([]any)[0].(map[string]any)["text"].(string)
+			if !strings.Contains(msg, "session identity unknown") || !strings.Contains(msg, "load the aq session extension") {
+				t.Fatal(r)
+			}
 		}
 	}
 }

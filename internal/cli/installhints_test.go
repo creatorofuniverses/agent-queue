@@ -27,6 +27,8 @@ func TestInstallHints(t *testing.T) {
 			"      add one with name = \"pi\", identity_env = \"PI_SESSION_ID\" and delivery = \"client-wait\" to associate Pi's commands with its session.\n"
 		noPiAdapterTaken = "hint: [[agents]] in " + path + " has no adapter for Pi.\n" +
 			"      add one with a unique name, identity_env = \"PI_SESSION_ID\" and delivery = \"client-wait\" (or update the existing \"pi\" adapter) to associate Pi's commands with its session.\n"
+		twoPiAdapters = "hint: [[agents]] in " + path + " has 2 adapters with identity_env = \"PI_SESSION_ID\".\n" +
+			"      keep exactly one to associate Pi's commands with its session.\n"
 		noAgy = "hint: agent_processes in " + path + " does not list agy.\n" +
 			"      add it, or Antigravity's processes are not counted and its commands are identified by the environment alone: an inherited variable of another agent can file them under that agent's session.\n"
 		noAgyAdapter = "hint: [[agents]] in " + path + " has no adapter for Antigravity.\n" +
@@ -50,6 +52,8 @@ func TestInstallHints(t *testing.T) {
 		{"an empty list of names", "[stats]\nagent_processes = []\n", []string{noOpenClaude, noOpenCode}, nil},
 		{"own adapters without OpenCode, Pi and Antigravity", all + "\n[[agents]]\nname = \"claude\"\nidentity_env = \"CLAUDE_CODE_SESSION_ID\"\n", []string{noAdapter, noPiAdapter, noAgyAdapter}, []string{"agent_processes"}},
 		{"Pi name already used by the old push example", all + "\n[[agents]]\nname = \"pi\"\nidentity_env = \"PI_SESSION\"\ndelivery = \"push\"\ncommand = [\"pi\", \"send\", \"{session}\", \"{text}\"]\n", []string{noPiAdapterTaken}, []string{`add one with name = "pi"`}},
+		{"a renamed Pi adapter counts", "agents = [{ name = 'pi-local', identity_env = 'PI_SESSION_ID', delivery = 'client-wait' }]\n", nil, []string{"has no adapter for Pi", `with identity_env = "PI_SESSION_ID"`}},
+		{"two adapters on the Pi variable", "agents = [{ name = 'pi', identity_env = 'PI_SESSION_ID' }, { name = 'pi-local', identity_env = 'PI_SESSION_ID' }]\n", []string{twoPiAdapters}, []string{"has no adapter for Pi"}},
 		{"agents = [] keeps the default adapters", "agents = []\n", nil, []string{"hint:"}},
 		{"agents = [] and a list of its own", "agents = []\n" + allButName, []string{noOpenClaude, noOpenCode}, []string{"[[agents]]"}},
 		{"a header with a quoted key", "[[\"agents\"]]\nname = \"claude\"\nidentity_env = \"CLAUDE_CODE_SESSION_ID\"\n", []string{noAdapter}, nil},
