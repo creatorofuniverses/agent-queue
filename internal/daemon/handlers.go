@@ -19,6 +19,7 @@ import (
 	"github.com/creatorofuniverses/agent-queue/internal/protocol"
 	"github.com/creatorofuniverses/agent-queue/internal/scheduler"
 	"github.com/creatorofuniverses/agent-queue/internal/store"
+	"github.com/creatorofuniverses/agent-queue/internal/tmpclean"
 )
 
 // SubmitArgs is the submit request. Sizes are bytes.
@@ -145,7 +146,7 @@ func mapErr(err error) error {
 		return &protocol.Error{Code: protocol.CodeIdempotencyConflict, Message: err.Error()}
 	case errors.Is(err, scheduler.ErrRejected):
 		return &protocol.Error{Code: protocol.CodeRejected, Message: err.Error()}
-	case errors.Is(err, scheduler.ErrBadRequest):
+	case errors.Is(err, scheduler.ErrBadRequest), errors.Is(err, tmpclean.ErrBadRequest):
 		return badRequest("%s", err)
 	case errors.Is(err, scheduler.ErrBadState):
 		return &protocol.Error{Code: protocol.CodeBadState, Message: err.Error()}
@@ -188,6 +189,18 @@ func (d *server) dispatch(ctx context.Context, op string, args json.RawMessage, 
 			return nil, err
 		}
 		return d.tmpReport(ctx, a.Rescan)
+	case "tmp_clean_plan":
+		var a tmpclean.PlanRequest
+		if err := decode(args, &a); err != nil {
+			return nil, err
+		}
+		return d.tmpCleanPlan(ctx, a)
+	case "tmp_clean":
+		var a tmpclean.ExecuteRequest
+		if err := decode(args, &a); err != nil {
+			return nil, err
+		}
+		return d.tmpClean(ctx, a)
 	case "estimate":
 		return d.estimate(ctx, args)
 	case "profile_show":

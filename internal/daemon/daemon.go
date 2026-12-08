@@ -140,6 +140,7 @@ func Run(ctx context.Context, paths config.Paths, cfg config.Config, exec platfo
 	emit := operatorEmitter(st, router, outbox.Kick)
 	tmpOpts := tmpscan.Options{Root: tmpRoot, ProcRoot: "/proc", UID: os.Getuid(),
 		OrphanAfter: cfg.TmpScan.OrphanAfter, Agents: cfg.Stats.AgentProcesses, TaskSlices: taskSlices}
+	d.tmpOpts = tmpOpts
 	watch := newTmpWatch(runCtx, d.lastTmp, d.alerts, func(ctx context.Context) (tmpscan.Report, error) {
 		return tmpscan.Scan(ctx, tmpOpts)
 	}, emit)
@@ -223,6 +224,8 @@ type server struct {
 	sessionReader agentsess.Reader
 	lastSessions  *atomic.Pointer[[]agentsess.Session]
 	lastTmp       *atomic.Pointer[tmpscan.Report]
+	tmpOpts       tmpscan.Options
+	cleanMu       sync.Mutex
 	alerts        *alertSet
 	rescan        func(context.Context) (tmpscan.Report, error)
 	recovering    atomic.Bool

@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -35,6 +36,7 @@ func (e *exitError) Error() string { return e.msg }
 type cmdCtx struct {
 	ctx    context.Context
 	env    func(string) string
+	stdin  io.Reader
 	stdout io.Writer
 	stderr io.Writer
 	ui     ui
@@ -83,7 +85,11 @@ func isHelpArg(a string) bool { return a == "-h" || a == "--help" || a == "-help
 
 // Main runs the aq CLI and returns the process exit code.
 func Main(args []string, env func(string) string, stdout, stderr io.Writer) int {
-	c := &cmdCtx{ctx: context.Background(), env: env, stdout: stdout, stderr: stderr, ui: detectUI(stdout, env),
+	return mainWithInput(args, env, os.Stdin, stdout, stderr)
+}
+
+func mainWithInput(args []string, env func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {
+	c := &cmdCtx{ctx: context.Background(), env: env, stdin: stdin, stdout: stdout, stderr: stderr, ui: detectUI(stdout, env),
 		parent: func(cfg config.Config) client.Parent { return client.ParentFrom(cfg, env) }}
 	if len(args) == 0 {
 		printOverview(c.ui, stderr)
@@ -100,10 +106,16 @@ func Main(args []string, env func(string) string, stdout, stderr io.Writer) int 
 	}
 	rest := args[1:]
 	if args[0] == "help" && len(rest) > 0 {
-		args, rest = rest, []string{"--help"}
-		if cmd, ok = commands[args[0]]; !ok {
-			fmt.Fprintf(stderr, "aq: help: unknown command %q\n", args[0])
-			return exitUsage
+		if len(rest) == 2 && rest[0] == "tmp" && rest[1] == "clean" {
+			args, rest = []string{"tmp"}, []string{"clean", "--help"}
+			cmd = commands["tmp"]
+			c.helpAsked = true
+		} else {
+			args, rest = rest, []string{"--help"}
+			if cmd, ok = commands[args[0]]; !ok {
+				fmt.Fprintf(stderr, "aq: help: unknown command %q\n", args[0])
+				return exitUsage
+			}
 		}
 	}
 	if len(rest) > 0 && isHelpArg(rest[0]) {

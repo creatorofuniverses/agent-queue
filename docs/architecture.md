@@ -398,6 +398,17 @@ The loop logs one warning per scan still running after two scan intervals.
 On shutdown the loop waits up to five seconds for an in-flight scan. A scan
 that returns after cancellation skips report and alarm updates.
 
+Manual cleanup runs through two socket operations, `tmp_clean_plan` and
+`tmp_clean`, backed by `internal/tmpclean`. Planning runs a fresh scan, selects
+`orphan` entries (or explicit `orphan`/`candidate`/`recent` paths), and unless
+`force_git` is set verifies every root or nested `.git` entry with
+`--no-optional-locks` (clean working tree, remote tracking branches present,
+published commits, no stashes). Execution serializes behind a daemon mutex,
+re-scans `/tmp`, re-verifies each target's device/inode, `last_write`, state
+and git checks, removes directories through `os.Root` descriptors (restoring
+`u+rwx` on owned read-only subtrees and removing or pruning linked worktrees in
+their main repository), and refreshes the cached inventory afterwards.
+
 Retention removes old logs and history while preserving active items, including
 reservations whose cleanup failed. Defaults and controls are in the
 [configuration example](../deploy/config.example.toml).

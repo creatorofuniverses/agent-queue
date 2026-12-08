@@ -110,6 +110,12 @@ func (h *harness) run(args ...string) (code int, stdout, stderr string) {
 	return code, o.String(), e.String()
 }
 
+func (h *harness) runWithInput(input string, args ...string) (code int, stdout, stderr string) {
+	var o, e bytes.Buffer
+	code = mainWithInput(args, func(k string) string { return h.vars[k] }, strings.NewReader(input), &o, &e)
+	return code, o.String(), e.String()
+}
+
 func (h *harness) launched(t *testing.T, n int) []platform.LaunchSpec {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

@@ -199,7 +199,7 @@ func tmpAlertDetails(report *tmpscan.Report) string {
 		}
 	}
 	if len(items) == 0 {
-		return "See aq tmp."
+		return "Run aq tmp or aq tmp clean --orphans."
 	}
-	return "Largest orphan and candidate items include " + strings.Join(items, ", ") + ". See aq tmp."
+	return "Largest orphan and candidate items include " + strings.Join(items, ", ") + ". Run aq tmp or aq tmp clean --orphans."
 }

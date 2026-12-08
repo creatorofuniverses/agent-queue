@@ -365,7 +365,27 @@ counts and tmpfs flag. It is `null` when usage is unavailable.
 The daemon scans every 10 minutes by default. `aq tmp --rescan` joins a running
 scan if there is one. Otherwise it reuses a report under one minute old or
 starts a scan if the report is older or absent.
-This release only inventories files. It never deletes them.
+
+To remove stale entries safely, run `aq tmp clean`:
+
+```sh
+aq tmp clean --orphans --dry-run          # preview what would be removed and skipped
+aq tmp clean --orphans                    # show plan and ask for confirmation
+aq tmp clean --orphans --force-git --yes  # include dirty/unpushed/no-remote git dirs, no prompt
+aq tmp clean /tmp/old-dir                 # remove an explicit orphan, candidate or recent path
+```
+
+`aq tmp clean` never removes entries in state `aq_task`, `in_use`, or `live`,
+and nothing is deleted automatically. `--orphans` selects only `orphan` entries;
+explicit paths may select `orphan`, `candidate`, or `recent` entries under the
+scan root. By default any git repository or linked worktree (at root or nested)
+with uncommitted or untracked changes, stashes, local-only commits, or no remote
+tracking branches is skipped; pass `--force-git` to include them. Right before
+removing each entry, the daemon re-scans `/tmp` and verifies device/inode,
+ownership, last-write time, active processes, and state, then deletes through
+open directory descriptors (and deregisters or prunes linked worktrees in their
+main repository). `--all` shows every planned and skipped item instead of the
+20 largest; `--json` requires `--dry-run` or `--yes`.
 
 | State | Meaning |
 |---|---|

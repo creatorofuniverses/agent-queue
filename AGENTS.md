@@ -41,7 +41,8 @@ just test-install       # install/uninstall recipes into a temporary tree
 just test-integration   # integration + e2e: real systemd user manager, docker
 gofmt -l . ; go vet ./...
 aq top --sessions      # agent sessions, memory, swap and idle time
-aq tmp                 # read-only /tmp inventory; accepts --all, --json and --rescan
+aq tmp                 # /tmp inventory; accepts --all, --json and --rescan
+aq tmp clean --orphans # safely remove orphaned /tmp entries (--dry-run, --force-git, --yes)
 ```
 
 Before you finish a change: `gofmt` clean, `go vet ./...` clean, `just test`

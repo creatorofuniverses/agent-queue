@@ -10,6 +10,7 @@ import (
 	"github.com/creatorofuniverses/agent-queue/internal/model"
 	"github.com/creatorofuniverses/agent-queue/internal/platform"
 	"github.com/creatorofuniverses/agent-queue/internal/protocol"
+	"github.com/creatorofuniverses/agent-queue/internal/tmpclean"
 	"github.com/creatorofuniverses/agent-queue/internal/tmpscan"
 )
 
@@ -44,6 +45,43 @@ func (d *server) scanFilesystem(root string) *platform.FSUsage {
 		return nil
 	}
 	return &fs
+}
+
+func (d *server) tmpCleanPlan(ctx context.Context, req tmpclean.PlanRequest) (tmpclean.Plan, error) {
+	if d.tmpOpts.Root == "" {
+		return tmpclean.Plan{}, &protocol.Error{Code: protocol.CodeUnavailable, Message: "tmp cleanup is not available"}
+	}
+	if !req.Orphans && len(req.Paths) == 0 {
+		return tmpclean.Plan{}, badRequest("specify --orphans or one or more paths")
+	}
+	report, err := tmpscan.Scan(ctx, d.tmpOpts)
+	if err != nil {
+		return tmpclean.Plan{}, err
+	}
+	if d.lastTmp != nil {
+		d.lastTmp.Store(&report)
+	}
+	return tmpclean.BuildPlan(ctx, report, req)
+}
+
+func (d *server) tmpClean(ctx context.Context, req tmpclean.ExecuteRequest) (tmpclean.Result, error) {
+	if d.tmpOpts.Root == "" {
+		return tmpclean.Result{}, &protocol.Error{Code: protocol.CodeUnavailable, Message: "tmp cleanup is not available"}
+	}
+	d.cleanMu.Lock()
+	defer d.cleanMu.Unlock()
+
+	res, err := tmpclean.Execute(ctx, d.tmpOpts, req)
+	if err != nil {
+		return tmpclean.Result{}, err
+	}
+	if len(res.Removed) > 0 && d.lastTmp != nil {
+		// Refresh the cached inventory so aq tmp, aq top and dashboard.json reflect freed space right away.
+		if report, serr := tmpscan.Scan(ctx, d.tmpOpts); serr == nil {
+			d.lastTmp.Store(&report)
+		}
+	}
+	return res, nil
 }
 
 type tmpWatch struct {

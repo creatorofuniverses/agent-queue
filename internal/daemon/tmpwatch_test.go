@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -15,6 +17,7 @@ import (
 	"github.com/creatorofuniverses/agent-queue/internal/model"
 	"github.com/creatorofuniverses/agent-queue/internal/platform"
 	"github.com/creatorofuniverses/agent-queue/internal/protocol"
+	"github.com/creatorofuniverses/agent-queue/internal/tmpclean"
 	"github.com/creatorofuniverses/agent-queue/internal/tmpscan"
 )
 
@@ -442,4 +445,69 @@ func TestTmpWatchRescanJoinsPassWithRecentCache(t *testing.T) {
 			t.Fatalf("rescan got %+v, want report from the active pass", report)
 		}
 	})
+}
+
+func TestTmpCleanRPC(t *testing.T) {
+	root := t.TempDir()
+	orphan := filepath.Join(root, "stale-dir")
+	if err := os.MkdirAll(orphan, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(orphan, "data"), []byte("12345"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	future := time.Now().Add(48 * time.Hour)
+	d := server{
+		lastTmp: &atomic.Pointer[tmpscan.Report]{},
+		host:    pathFSHost{},
+		tmpOpts: tmpscan.Options{
+			Root:        root,
+			ProcRoot:    t.TempDir(),
+			UID:         os.Getuid(),
+			OrphanAfter: 24 * time.Hour,
+			Now:         func() time.Time { return future },
+		},
+	}
+
+	// Empty selection returns CodeBadRequest.
+	if _, err := d.handle(t.Context(), "tmp_clean_plan", json.RawMessage(`{}`), nil); err == nil {
+		t.Fatal("expected bad request for empty selection")
+	} else if pe := new(protocol.Error); !errors.As(err, &pe) || pe.Code != protocol.CodeBadRequest {
+		t.Fatalf("expected CodeBadRequest, got %v", err)
+	}
+
+	// Plan orphans.
+	val, err := d.handle(t.Context(), "tmp_clean_plan", json.RawMessage(`{"orphans":true}`), nil)
+	if err != nil {
+		t.Fatalf("tmp_clean_plan failed: %v", err)
+	}
+	plan, ok := val.(tmpclean.Plan)
+	if !ok || len(plan.Targets) != 1 || plan.Targets[0].Path != orphan {
+		t.Fatalf("unexpected plan: %+v", val)
+	}
+	if cached := d.lastTmp.Load(); cached == nil || len(cached.Items) != 1 {
+		t.Fatalf("expected plan to refresh cached report, got %+v", cached)
+	}
+
+	// Execute plan.
+	execArgs, err := json.Marshal(tmpclean.ExecuteRequest{Targets: plan.Targets})
+	if err != nil {
+		t.Fatal(err)
+	}
+	val, err = d.handle(t.Context(), "tmp_clean", execArgs, nil)
+	if err != nil {
+		t.Fatalf("tmp_clean failed: %v", err)
+	}
+	res, ok := val.(tmpclean.Result)
+	if !ok || len(res.Removed) != 1 || res.Removed[0].Path != orphan || len(res.Skipped) != 0 {
+		t.Fatalf("unexpected result: %+v", val)
+	}
+	if _, err := os.Lstat(orphan); !os.IsNotExist(err) {
+		t.Fatalf("expected %s to be deleted, stat err=%v", orphan, err)
+	}
+	// Cached report must reflect the deletion immediately.
+	if cached := d.lastTmp.Load(); cached == nil || len(cached.Items) != 0 || cached.OrphanBytes != 0 {
+		t.Fatalf("expected post-clean scan refresh, got %+v", cached)
+	}
 }

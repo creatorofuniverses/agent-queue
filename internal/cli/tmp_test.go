@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/creatorofuniverses/agent-queue/internal/protocol"
+	"github.com/creatorofuniverses/agent-queue/internal/tmpclean"
 	"github.com/creatorofuniverses/agent-queue/internal/tmpscan"
 )
 
@@ -120,5 +121,153 @@ func TestTmpUnavailable(t *testing.T) {
 	code, out, errout := h.run("tmp")
 	if code != exitUnavailable || out != "" || errout != "aq: no /tmp scan yet; try again in a minute or use --rescan\n" {
 		t.Fatalf("want first-scan hint, got exit %d, stdout %q, stderr %q", code, out, errout)
+	}
+}
+
+func stubMulti(t *testing.T, h *harness, handler func(op string, args json.RawMessage) (any, error)) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+	go func() {
+		done <- protocol.Serve(ctx, h.paths.Socket(), func(_ context.Context, gotOp string, args json.RawMessage, _ protocol.StreamWriter) (any, error) {
+			if gotOp == "ping" {
+				return nil, nil
+			}
+			return handler(gotOp, args)
+		})
+	}()
+	ready, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	for protocol.Call(ready, h.paths.Socket(), "ping", nil, nil) != nil {
+		if ready.Err() != nil {
+			t.Fatal("test socket did not become ready")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestTmpCleanUsageAndHelp(t *testing.T) {
+	h := newHarness(t)
+	code, _, errout := h.run("tmp", "clean")
+	if code != exitUsage || !strings.Contains(errout, "specify --orphans or one or more paths") {
+		t.Fatalf("want usage error, got exit %d, stderr %q", code, errout)
+	}
+	code, _, errout = h.run("tmp", "clean", "--orphans", "--json")
+	if code != exitUsage || !strings.Contains(errout, "--json requires --yes or --dry-run") {
+		t.Fatalf("want json confirmation usage error, got exit %d, stderr %q", code, errout)
+	}
+	for _, args := range [][]string{{"tmp", "clean", "--help"}, {"help", "tmp", "clean"}} {
+		code, out, errout := h.run(args...)
+		if code != 0 || errout != "" || !strings.Contains(out, "aq tmp clean") || !strings.Contains(out, "--force-git") {
+			t.Fatalf("%v: exit %d, stdout %q, stderr %q", args, code, out, errout)
+		}
+	}
+}
+
+func TestTmpCleanDryRunConfirmAndExecute(t *testing.T) {
+	h := newHarness(t)
+	now := time.Now()
+	plan := tmpclean.Plan{
+		ScannedAt: now,
+		Root:      "/tmp",
+		Targets: []tmpclean.Target{
+			{Path: "/tmp/old-dir", Dev: 1, Ino: 42, Bytes: 2 << 20, Inodes: 10, LastWrite: now.Add(-30 * time.Hour), Kind: "other", State: "orphan"},
+		},
+		Skipped: []tmpclean.Skipped{
+			{Path: "/tmp/dirty-repo", Bytes: 5 << 20, Inodes: 25, Kind: "git", State: "orphan", Reason: "git (.git): uncommitted or untracked changes"},
+		},
+		TotalBytes:  2 << 20,
+		TotalInodes: 10,
+	}
+	execCalls := 0
+	var lastExec tmpclean.ExecuteRequest
+	stubMulti(t, h, func(op string, args json.RawMessage) (any, error) {
+		switch op {
+		case "tmp_clean_plan":
+			return plan, nil
+		case "tmp_clean":
+			execCalls++
+			if err := json.Unmarshal(args, &lastExec); err != nil {
+				return nil, err
+			}
+			return tmpclean.Result{
+				Removed:     []tmpclean.Removed{{Path: "/tmp/old-dir", Bytes: 2 << 20, Inodes: 10}},
+				Skipped:     []tmpclean.Skipped{},
+				FreedBytes:  2 << 20,
+				FreedInodes: 10,
+			}, nil
+		default:
+			return nil, fmt.Errorf("unexpected op %s", op)
+		}
+	})
+
+	// --dry-run prints plan + skipped + git hint and never calls tmp_clean.
+	code, out, errout := h.run("tmp", "clean", "--orphans", "--dry-run")
+	if code != 0 || errout != "" || execCalls != 0 ||
+		!strings.Contains(out, "plan: 1 item to delete (2 MiB, 10 inodes); skipped 1") ||
+		!strings.Contains(out, "/tmp/old-dir") ||
+		!strings.Contains(out, "/tmp/dirty-repo") ||
+		!strings.Contains(out, "--force-git") {
+		t.Fatalf("dry-run: exit %d, execCalls=%d, stdout=%q, stderr=%q", code, execCalls, out, errout)
+	}
+
+	// --dry-run --json prints structured plan with dry_run: true.
+	code, out, errout = h.run("tmp", "clean", "--orphans", "--dry-run", "--json")
+	if code != 0 || errout != "" || execCalls != 0 {
+		t.Fatalf("dry-run json: exit %d, execCalls=%d, stderr=%q", code, execCalls, errout)
+	}
+	var dryJSON tmpCleanDryRunJSON
+	if err := json.Unmarshal([]byte(out), &dryJSON); err != nil || !dryJSON.DryRun || len(dryJSON.Targets) != 1 || len(dryJSON.Skipped) != 1 {
+		t.Fatalf("unexpected dry-run json: %q (err=%v)", out, err)
+	}
+
+	// Interactive abort ("n").
+	code, out, errout = h.runWithInput("n\n", "tmp", "clean", "--orphans")
+	if code != 0 || errout != "" || execCalls != 0 || !strings.Contains(out, "Delete 1 item (2 MiB)? [y/N]") || !strings.Contains(out, "aborted") {
+		t.Fatalf("abort: exit %d, execCalls=%d, stdout=%q, stderr=%q", code, execCalls, out, errout)
+	}
+
+	// Interactive confirm ("y").
+	code, out, errout = h.runWithInput("y\n", "tmp", "clean", "--orphans")
+	if code != 0 || errout != "" || execCalls != 1 || len(lastExec.Targets) != 1 || lastExec.Targets[0].Ino != 42 ||
+		!strings.Contains(out, "removed 1 item (2 MiB, 10 inodes); skipped 1") {
+		t.Fatalf("confirm: exit %d, execCalls=%d, stdout=%q, stderr=%q", code, execCalls, out, errout)
+	}
+
+	// Non-interactive --yes --force-git --json.
+	code, out, errout = h.run("tmp", "clean", "--orphans", "--yes", "--force-git", "--json")
+	if code != 0 || errout != "" || execCalls != 2 || !lastExec.ForceGit {
+		t.Fatalf("yes json: exit %d, execCalls=%d, forceGit=%v, stderr=%q", code, execCalls, lastExec.ForceGit, errout)
+	}
+	var resJSON tmpCleanResultJSON
+	if err := json.Unmarshal([]byte(out), &resJSON); err != nil || len(resJSON.Removed) != 1 || len(resJSON.Skipped) != 1 || resJSON.FreedBytes != 2<<20 {
+		t.Fatalf("unexpected result json: %q (err=%v)", out, err)
+	}
+}
+
+func TestTmpCleanNothingToClean(t *testing.T) {
+	h := newHarness(t)
+	plan := tmpclean.Plan{
+		Root:    "/tmp",
+		Targets: []tmpclean.Target{},
+		Skipped: []tmpclean.Skipped{
+			{Path: "/tmp/dirty-repo", Bytes: 1 << 20, Reason: "git (.git): no remote tracking branches"},
+		},
+	}
+	stubMulti(t, h, func(op string, _ json.RawMessage) (any, error) {
+		if op == "tmp_clean_plan" {
+			return plan, nil
+		}
+		return nil, fmt.Errorf("unexpected op %s", op)
+	})
+	code, out, errout := h.run("tmp", "clean", "--orphans")
+	if code != 0 || errout != "" || !strings.Contains(out, "nothing to clean; skipped 1") || !strings.Contains(out, "--force-git") {
+		t.Fatalf("nothing to clean: exit %d, stdout=%q, stderr=%q", code, out, errout)
 	}
 }

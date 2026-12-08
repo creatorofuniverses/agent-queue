@@ -67,6 +67,9 @@ workload: the hint can also match quoted text or a light command.
    `--rescan` joins a running scan before checking the one-minute report cache.
    The report states are `aq_task`, `in_use`, `live`, `candidate`, `orphan` and `recent`.
    An unreadable or unsearchable `claude-<uid>` appears as one partial `in_use` entry.
+   `aq tmp clean --orphans [--dry-run] [--force-git] [--yes]` (or explicit paths)
+   safely removes stale entries after re-verifying identity and active processes;
+   do not delete /tmp entries without asking the user first.
 5. **Reservation budgets stay explicit.** Profiles learn from completed tasks,
    including named tasks submitted with `--within`, not from reservations. Aq
    does not automatically shrink a reservation's stand or task budget. Give

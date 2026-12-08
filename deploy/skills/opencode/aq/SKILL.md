@@ -70,6 +70,9 @@ command by the table above, through aq or directly.
    `--rescan` joins a running scan before checking the one-minute report cache.
    The report states are `aq_task`, `in_use`, `live`, `candidate`, `orphan` and `recent`.
    An unreadable or unsearchable `claude-<uid>` appears as one partial `in_use` entry.
+   `aq tmp clean --orphans [--dry-run] [--force-git] [--yes]` (or explicit paths)
+   safely removes stale entries after re-verifying identity and active processes;
+   do not delete /tmp entries without asking the user first.
 
 ## 3. Pick the shape
 
