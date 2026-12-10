@@ -427,3 +427,55 @@ func TestSubmitReserveExtendFromAgy(t *testing.T) {
 		t.Fatal(out.String())
 	}
 }
+
+func TestSubmitAndExtendUnderT3CodeUsesPushWithoutWaitHint(t *testing.T) {
+	proc := fakeAgyTree(t)
+	if err := os.WriteFile(filepath.Join(proc, "101", "environ"), []byte("T3CODE_THREAD_ID=t3-thread-9\x00"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var sent client.Identity
+	storedClient := "t3"
+	h := socketHarness(t, func(_ context.Context, op string, raw json.RawMessage, _ protocol.StreamWriter) (any, error) {
+		if op == "submit" {
+			var a struct {
+				ClientType string `json:"client_type"`
+				SessionID  string `json:"session_id"`
+			}
+			if e := json.Unmarshal(raw, &a); e != nil {
+				t.Error(e)
+			}
+			sent = client.Identity{ClientType: a.ClientType, SessionID: a.SessionID}
+		}
+		return daemon.ItemView{ID: "0123456789abcdef0123456789abcdef0123", ClientType: storedClient, State: model.StateGranted}, nil
+	})
+	h.vars[config.AgyIdentityEnv] = "conv_test"
+	h.vars[config.T3IdentityEnv] = "t3-thread-9"
+	session := client.Parent{ProcRoot: proc, Self: 100, Names: []string{"agy"}}
+	var out bytes.Buffer
+	ctx := &cmdCtx{ctx: context.Background(), env: func(k string) string { return h.vars[k] }, stdout: &out, stderr: &out, parent: func(config.Config) client.Parent { return session }}
+	if err := cmdSubmit(ctx, []string{"--memory", "64M", "--timeout", "1m", "--", "true"}); err != nil {
+		t.Fatal(err)
+	}
+	if sent != (client.Identity{ClientType: "t3", SessionID: "t3-thread-9"}) {
+		t.Fatalf("sent %+v, want t3 with t3-thread-9", sent)
+	}
+	if strings.Contains(out.String(), "aq wait") {
+		t.Fatalf("push adapter should not print wait hint: %s", out.String())
+	}
+	out.Reset()
+	if err := cmdExtend(ctx, []string{"0123456789abcdef0123456789abcdef0123", "--ttl", "1h"}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "aq wait") {
+		t.Fatalf("t3 reservation should not print expiry waiter hint: %s", out.String())
+	}
+	// Extending a pre-existing client-wait reservation from a T3 caller must keep the waiter hint.
+	storedClient = "agy"
+	out.Reset()
+	if err := cmdExtend(ctx, []string{"0123456789abcdef0123456789abcdef0123", "--ttl", "1h"}); err != nil {
+		t.Fatal(err)
+	}
+	if want := "hint: to get the next expiry warning, run in background: aq wait 0123456789abcdef0123456789abcdef0123 --until expiring"; !strings.Contains(out.String(), want) {
+		t.Fatalf("client-wait reservation extended from T3 lacked waiter hint: %s", out.String())
+	}
+}

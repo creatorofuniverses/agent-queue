@@ -64,8 +64,32 @@ func (p Parent) nearestAgent() (int, bool) {
 	return 0, false
 }
 
-// identity resolves the session of the nearest agent ancestor: its own identity
-// variable, else its verified session file, else cli.
+// hasOuterAgent reports whether another agent in Names sits above pid before any
+// T3 Code host process (t3). Stopping at t3 keeps a provider started by a T3
+// instance inside another agent's shell (e.g. codex -> t3 -> agy -> aq) hosted
+// by that T3 instance rather than misclassified as a manually nested agent.
+func (p Parent) hasOuterAgent(pid int) bool {
+	if p.Off || len(p.Names) == 0 {
+		return false
+	}
+	cur := parentPID(p.procRoot(), pid)
+	for depth := 0; depth < 64 && cur > 1; depth++ {
+		dir := filepath.Join(p.procRoot(), strconv.Itoa(cur))
+		comm, _ := os.ReadFile(filepath.Join(dir, "comm"))
+		cmdline, _ := os.ReadFile(filepath.Join(dir, "cmdline"))
+		if platform.AgentIndex([]string{"t3"}, string(comm), string(cmdline)) >= 0 {
+			return false
+		}
+		if platform.AgentIndex(p.Names, string(comm), string(cmdline)) >= 0 {
+			return true
+		}
+		cur = parentPID(p.procRoot(), cur)
+	}
+	return false
+}
+
+// identity resolves the session of the nearest agent ancestor: its T3 Code host thread
+// when hosted by T3 Code, else its own identity variable, else its verified session file, else cli.
 func (p Parent) identity(pid int, agents []config.AgentConfig, env func(string) string, flagSession string) (Identity, error) {
 	id := Identity{ClientType: "cli", SessionID: flagSession}
 	// /proc shows the environment a process was started with. A variable the agent
@@ -76,6 +100,30 @@ func (p Parent) identity(pid int, agents []config.AgentConfig, env func(string) 
 	for _, a := range agents {
 		if v := env(a.IdentityEnv); v != "" && readable && agentEnv[a.IdentityEnv] != v {
 			own = append(own, a)
+		}
+	}
+	// T3 Code hosts agents in two ways: shared provider daemons (like codex app-server)
+	// receive T3CODE_THREAD_ID per shell/MCP call (so it differs from agentEnv), while
+	// per-thread providers (like agy acp, pi, claude) receive it in their start environ.
+	// In the second case, no outer agent ancestor sits above pid; a standalone agent
+	// started manually inside a T3 agent's shell has that outer agent above it and keeps
+	// its own identity instead of borrowing the outer T3 thread.
+	if t3, ok := uniqueT3Adapter(agents); ok && readable {
+		if t3Val := env(t3.IdentityEnv); t3Val != "" && (agentEnv[t3.IdentityEnv] != t3Val || !p.hasOuterAgent(pid)) {
+			inner := 0
+			for _, a := range own {
+				if a.IdentityEnv != config.T3IdentityEnv {
+					inner++
+				}
+			}
+			if inner > 1 {
+				return Identity{}, ambiguous(own)
+			}
+			id.ClientType = t3.Name
+			if id.SessionID == "" {
+				id.SessionID = t3Val
+			}
+			return id, nil
 		}
 	}
 	switch {

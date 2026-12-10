@@ -580,3 +580,70 @@ func TestListCodexSubagentSession(t *testing.T) {
 		}
 	}
 }
+
+func TestSubmitUnderT3CodeUsesT3Identity(t *testing.T) {
+	var got daemon.SubmitArgs
+	out := serveText(t, tool("queue_submit", map[string]any{
+		"cwd":     t.TempDir(),
+		"argv":    []string{"true"},
+		"memory":  "64M",
+		"timeout": "1m",
+	}), func(ctx context.Context, op string, a, resp any) error {
+		got = a.(daemon.SubmitArgs)
+		return json.Unmarshal([]byte(`{"id":"item-1","state":"queued"}`), resp)
+	}, map[string]string{config.T3IdentityEnv: "t3-thread-1", "CODEX_THREAD_ID": "codex-1"})
+	if out[0]["result"].(map[string]any)["isError"] == true {
+		t.Fatal(out)
+	}
+	if got.ClientType != "t3" || got.SessionID != "t3-thread-1" {
+		t.Fatalf("got %q / %q, want t3 / t3-thread-1", got.ClientType, got.SessionID)
+	}
+}
+
+func TestOpenCodeMCPUnderT3CodeUsesT3Identity(t *testing.T) {
+	env := map[string]string{config.T3IdentityEnv: "t3-oc-1"}
+	meta := sessionMeta("oc-ses-1")
+
+	var gotSubmit daemon.SubmitArgs
+	out := serveText(t, toolMeta("queue_submit", submitArgs(), meta), func(ctx context.Context, op string, a, resp any) error {
+		gotSubmit = a.(daemon.SubmitArgs)
+		return json.Unmarshal([]byte(`{"id":"item-1","state":"queued"}`), resp)
+	}, env)
+	if out[0]["result"].(map[string]any)["isError"] == true {
+		t.Fatal(out)
+	}
+	if gotSubmit.ClientType != "t3" || gotSubmit.SessionID != "t3-oc-1" {
+		t.Fatalf("submit got %q / %q, want t3 / t3-oc-1", gotSubmit.ClientType, gotSubmit.SessionID)
+	}
+
+	teardown := filepath.Join(t.TempDir(), "down.sh")
+	os.WriteFile(teardown, []byte("true"), 0o600)
+	var gotReserve daemon.ReserveArgs
+	out = serveText(t, toolMeta("queue_reserve", map[string]any{
+		"cwd":           t.TempDir(),
+		"memory":        "64M",
+		"ttl":           "1h",
+		"teardown_file": teardown,
+	}, meta), func(ctx context.Context, op string, a, resp any) error {
+		gotReserve = a.(daemon.ReserveArgs)
+		return json.Unmarshal([]byte(`{"id":"res-1","state":"granted"}`), resp)
+	}, env)
+	if out[0]["result"].(map[string]any)["isError"] == true {
+		t.Fatal(out)
+	}
+	if gotReserve.ClientType != "t3" || gotReserve.SessionID != "t3-oc-1" {
+		t.Fatalf("reserve got %q / %q, want t3 / t3-oc-1", gotReserve.ClientType, gotReserve.SessionID)
+	}
+
+	var gotListSession any
+	out = serveText(t, toolMeta("queue_list", map[string]any{"mine": true}, meta), func(ctx context.Context, op string, a, resp any) error {
+		gotListSession = a.(map[string]any)["session_id"]
+		return json.Unmarshal([]byte(`[]`), resp)
+	}, env)
+	if out[0]["result"].(map[string]any)["isError"] == true {
+		t.Fatal(out)
+	}
+	if gotListSession != "t3-oc-1" {
+		t.Fatalf("list mine got %v, want t3-oc-1", gotListSession)
+	}
+}

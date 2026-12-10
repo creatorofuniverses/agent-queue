@@ -10,6 +10,7 @@ import (
 	"github.com/creatorofuniverses/agent-queue/internal/protocol"
 	"github.com/creatorofuniverses/agent-queue/internal/scheduler"
 	"github.com/creatorofuniverses/agent-queue/internal/store"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,23 +18,32 @@ import (
 )
 
 func TestSubmitRejectedWhenPushCommandMissing(t *testing.T) {
-	e := newEnv(t)
-	e.cfg.Agents[0].Command[0] = "aq-no-such-binary"
-	e.start(t)
-	a := e.submitArgs(64 * mib)
-	a.ClientType = "codex"
-	a.SessionID = "t1"
-	err := e.call(t, "submit", a, nil)
-	if code(err) != protocol.CodeRejected || !strings.Contains(err.Error(), "not found in daemon PATH") {
-		t.Fatal(err)
+	for _, clientName := range []string{"codex", "t3"} {
+		t.Run(clientName, func(t *testing.T) {
+			e := newEnv(t)
+			for i := range e.cfg.Agents {
+				if e.cfg.Agents[i].Name == clientName {
+					e.cfg.Agents[i].Command = append([]string(nil), e.cfg.Agents[i].Command...)
+					e.cfg.Agents[i].Command[0] = "aq-no-such-binary"
+				}
+			}
+			e.start(t)
+			a := e.submitArgs(64 * mib)
+			a.ClientType = clientName
+			a.SessionID = "t1"
+			err := e.call(t, "submit", a, nil)
+			if code(err) != protocol.CodeRejected || !strings.Contains(err.Error(), "not found in daemon PATH") {
+				t.Fatal(err)
+			}
+			var items []ItemView
+			e.call(t, "list", listArgs{All: true}, &items)
+			if len(items) != 0 {
+				t.Fatal(items)
+			}
+			a.NoNotify = true
+			e.mustSubmit(t, a)
+		})
 	}
-	var items []ItemView
-	e.call(t, "list", listArgs{All: true}, &items)
-	if len(items) != 0 {
-		t.Fatal(items)
-	}
-	a.NoNotify = true
-	e.mustSubmit(t, a)
 }
 func TestSubmitUnknownClientRejected(t *testing.T) {
 	e := newEnv(t)
@@ -88,20 +98,77 @@ func TestAckOp(t *testing.T) {
 	}
 }
 func TestPingReportsAdapters(t *testing.T) {
-	e := newEnv(t)
-	e.cfg.Agents[0].Command[0] = "aq-no-such-binary"
-	e.start(t)
-	var p pingResult
-	e.call(t, "ping", nil, &p)
-	if len(p.Adapters) != len(e.cfg.Agents) || p.Webhook.Configured {
-		t.Fatal(p)
+	for _, missing := range []string{"codex", "t3"} {
+		t.Run("missing_"+missing, func(t *testing.T) {
+			e := newEnv(t)
+			for i := range e.cfg.Agents {
+				if e.cfg.Agents[i].Delivery == config.DeliveryPush {
+					e.cfg.Agents[i].Command = append([]string(nil), e.cfg.Agents[i].Command...)
+					if e.cfg.Agents[i].Name == missing {
+						e.cfg.Agents[i].Command[0] = "aq-no-such-binary"
+					} else {
+						e.cfg.Agents[i].Command[0] = "true"
+					}
+				}
+			}
+			e.start(t)
+			var p pingResult
+			e.call(t, "ping", nil, &p)
+			if len(p.Adapters) != len(e.cfg.Agents) || p.Webhook.Configured {
+				t.Fatal(p)
+			}
+			for i, got := range p.Adapters {
+				want := e.cfg.Agents[i]
+				if got.Name != want.Name || got.Delivery != want.Delivery || got.OK != (want.Name != missing) {
+					t.Errorf("adapter %s: %+v", want.Name, got)
+				}
+			}
+		})
 	}
-	for i, got := range p.Adapters {
-		want := e.cfg.Agents[i]
-		if got.Name != want.Name || got.Delivery != want.Delivery || got.OK != (i != 0) {
-			t.Errorf("adapter %s: %+v", want.Name, got)
+}
+
+func TestPushDeliveryToT3(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "delivered.json")
+	fakeT3 := filepath.Join(dir, "t3")
+	script := "#!/usr/bin/env python3\nimport json, sys\nopen(" + `"` + out + `"` + ", 'w').write(json.dumps(sys.argv[1:]))\n"
+	if err := os.WriteFile(fakeT3, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv(t)
+	for i := range e.cfg.Agents {
+		if e.cfg.Agents[i].Name == "t3" {
+			e.cfg.Agents[i].Command = append([]string(nil), e.cfg.Agents[i].Command...)
+			e.cfg.Agents[i].Command[0] = fakeT3
 		}
 	}
+	e.start(t)
+	a := e.submitArgs(64 * mib)
+	a.ClientType = "t3"
+	a.SessionID = "t3-thread-42"
+	v := e.mustSubmit(t, a)
+	e.waitState(t, v.ID, model.StateRunning)
+	e.ex.Finish(v.ID, platform.ExitInfo{ServiceResult: "success"})
+	e.ex.SetAlive(v.ID, false)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		b, err := os.ReadFile(out)
+		if err == nil && len(b) > 0 {
+			var argv []string
+			if err := json.Unmarshal(b, &argv); err != nil {
+				t.Fatal(err)
+			}
+			if len(argv) != 4 || argv[0] != "thread" || argv[1] != "send" || argv[2] != "t3-thread-42" {
+				t.Fatalf("unexpected argv: %q", argv)
+			}
+			if !strings.Contains(argv[3], string(v.ID)) || !strings.Contains(argv[3], "\n") || !strings.Contains(argv[3], "aq ack ") {
+				t.Fatalf("unexpected message: %q", argv[3])
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("t3 push delivery did not run")
 }
 func TestTwoSessionsOnlyOwnEvents(t *testing.T) {
 	e := newEnv(t)

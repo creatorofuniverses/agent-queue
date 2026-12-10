@@ -394,6 +394,13 @@ func notificationChecks(adapters []daemon.AdapterStatus, w daemon.WebhookStatus)
 		ch := Check{Name: "adapter:" + a.Name, OK: a.OK, Detail: a.Detail}
 		if !ch.OK {
 			ch.Code = "ADAPTER_UNAVAILABLE"
+			// T3 Code is an optional host in Default().Agents: warn when absent
+			// instead of failing doctor on machines that do not install t3.
+			// Actual t3 submissions are still rejected by CheckClient.
+			if a.Name == "t3" {
+				ch.OK = true
+				ch.Warn = true
+			}
 		}
 		out = append(out, ch)
 	}

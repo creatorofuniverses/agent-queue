@@ -40,6 +40,7 @@ type ReservationsConfig struct {
 const (
 	DeliveryPush       = "push"
 	DeliveryClientWait = "client-wait"
+	T3IdentityEnv      = "T3CODE_THREAD_ID"
 	PiIdentityEnv      = "PI_SESSION_ID"
 	AgyIdentityEnv     = "ANTIGRAVITY_CONVERSATION_ID"
 )
@@ -162,6 +163,7 @@ func Default() Config {
 			{"opencode", "OPENCODE_SESSION_ID", DeliveryClientWait, nil},
 			{"pi", PiIdentityEnv, DeliveryClientWait, nil},
 			{"agy", AgyIdentityEnv, DeliveryClientWait, nil},
+			{"t3", T3IdentityEnv, DeliveryPush, []string{"t3", "thread", "send", "{session}", "{text}"}},
 		},
 		Notify:              NotifyConfig{time.Second, 5 * time.Minute, 30 * time.Second, 24 * time.Hour, 10 * time.Minute, 5 * time.Minute},
 		Webhook:             WebhookConfig{Timeout: 10 * time.Second, Format: WebhookFormatAQ},

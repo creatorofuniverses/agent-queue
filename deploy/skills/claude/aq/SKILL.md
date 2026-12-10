@@ -128,12 +128,18 @@ worktree is gone): embed the compose definition instead of relying on cwd. Use
 
 ## 4. Get woken, do not poll
 
-After `submit`/`reserve`, start `aq wait ID` with **`run_in_background`**. Its
+If running inside T3 Code with `T3CODE_THREAD_ID` and the `t3` adapter
+configured (`aq submit` prints no `aq wait` hint), the daemon wakes this thread
+directly via `t3 thread send` (including reservation expiry and stand warnings):
+write a receipt and end the turn without starting `aq wait`.
+
+Otherwise, after `submit`/`reserve`, start `aq wait ID` with **`run_in_background`**. Its
 completion wakes this session. Write a receipt into your notes or todo: item ID,
 what it runs, why, and what to do with the result. Continue independent work; if
 nothing else is left, end the turn — do not sleep or poll `aq status`.
 
-For reservations also start `aq wait RES_ID --until expiring` in background. It
+Outside T3 Code (or when extending a client-wait reservation that prints the
+waiter hint), for reservations also start `aq wait RES_ID --until expiring` in background. It
 returns before the TTL runs out (extend or release then) or early with a
 `stand_over_declared` or `reservation_idle` warning: handle it (for idle: release
 the reservation unless you will use it soon, and reserve again for the next

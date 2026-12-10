@@ -58,9 +58,11 @@ just install
   `session identity unknown`. Two adapters on that variable leave an OpenCode
   call no session either, and get a hint to keep one;
 - prints a hint when an explicit config omits the `pi` or `agy` process or the
-  Pi or Antigravity adapter. See [Pi](#pi) for Pi's entries; Antigravity uses
-  process name `"agy"` and adapter `name = "agy"`,
-  `identity_env = "ANTIGRAVITY_CONVERSATION_ID"`, `delivery = "client-wait"`.
+  Pi, Antigravity or T3 Code adapter. See [Pi](#pi) for Pi's entries;
+  Antigravity uses process name `"agy"` and adapter `name = "agy"`,
+  `identity_env = "ANTIGRAVITY_CONVERSATION_ID"`, `delivery = "client-wait"`;
+  T3 Code uses adapter `name = "t3"`, `identity_env = "T3CODE_THREAD_ID"`,
+  `delivery = "push"`, `command = ["t3", "thread", "send", "{session}", "{text}"]`.
 - the hints come from the config as the freshly built `aq` reads it, so they
   hold in any form of TOML: a commented-out entry counts as absent, `agents =
   []` keeps the default adapters and gets no hint, and a string that merely
@@ -972,15 +974,29 @@ command = ["/path/to/send-notification", "{session}", "{text}"]
 ```
 
 If there is at least one `[[agents]]`, the list **replaces** the defaults
-entirely: `codex` (push), `claude`, `opencode`, `pi` and `agy` (`client-wait`). A config
-with its own list needs entries for OpenCode (`identity_env =
-"OPENCODE_SESSION_ID"`, `delivery = "client-wait"`), Pi (`PI_SESSION_ID`) and
-Antigravity (`ANTIGRAVITY_CONVERSATION_ID`); the installer prints a
+entirely: `t3` and `codex` (push), `claude`, `opencode`, `pi` and `agy` (`client-wait`). A config
+with its own list needs entries for T3 Code (`identity_env = "T3CODE_THREAD_ID"`,
+`delivery = "push"`, `command = ["t3", "thread", "send", "{session}", "{text}"]`),
+OpenCode (`identity_env = "OPENCODE_SESSION_ID"`, `delivery = "client-wait"`),
+Pi (`PI_SESSION_ID`) and Antigravity (`ANTIGRAVITY_CONVERSATION_ID`); the installer prints a
 hint while any is missing. The command is argv with no shell; `{event_id}`,
 `{item_id}`, `{kind}` are also supported. `delivery = "client-wait"` requires an
 empty command.
 
-After submit/reserve, Claude starts `aq wait ID` with `run_in_background` and
+Inside T3 Code (`T3CODE_THREAD_ID` set), the `t3` adapter takes precedence over
+the hosted agent's own variable or session file so the daemon wakes the T3 Code
+thread directly via `t3 thread send` (including Codex, where `codex queue`
+targets the standalone Codex daemon rather than T3 Code's managed server, and
+client-wait agents such as Pi or Antigravity when T3 Code exposes
+`T3CODE_THREAD_ID`). A standalone agent started manually inside a T3 agent's
+shell keeps its own identity. The default `t3` command targets the single
+default `~/.t3` instance; for a non-default `T3CODE_HOME`, add `"--base-dir",
+"/path/to/t3-home"` to the adapter's `command`, and use an absolute path if
+`t3` is outside the service `PATH`. On hosts without `t3` installed, `aq
+doctor` reports the missing `t3` adapter as a warning rather than a failure,
+while actual `t3` submissions are still rejected until `t3` is available.
+
+Outside T3 Code, after submit/reserve Claude starts `aq wait ID` with `run_in_background` and
 ends its turn; OpenCode does the same with its `shell` tool (`background:
 true`) and Antigravity (`agy`) with `run_command` (`WaitMsBeforeAsync: 500`,
 using `BypassSandbox: true` when the terminal sandbox blocks the daemon socket);

@@ -361,6 +361,15 @@ exports `ANTIGRAVITY_CONVERSATION_ID` to every child shell, matched by the
 default `agy` adapter (`delivery = "client-wait"`). With no session file, a
 command without that variable resolves to `cli` rather than an outer agent's
 inherited session.
+When an agent is hosted by T3 Code (`T3CODE_THREAD_ID` is set and the config has
+a unique adapter on `T3CODE_THREAD_ID`, default `t3` with `delivery = "push"`
+and `t3 thread send {session} {text}`), that host thread takes precedence over
+the inner provider's session: both for shared provider daemons that inject
+`T3CODE_THREAD_ID` per shell/MCP call (such as Codex `app-server`) and for
+per-thread providers that receive it at startup (`agy acp`, `pi`, `claude`)
+with no outer agent ancestor above them. A standalone agent started manually
+inside a T3 agent's shell still has that outer agent above it, so it ignores
+the inherited `T3CODE_THREAD_ID` and keeps its own identity.
 
 A CLI command resolves its identity once, when it starts; each MCP call
 resolves its own. The `aq mcp` process is started by the agent harness and

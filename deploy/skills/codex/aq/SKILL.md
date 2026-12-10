@@ -134,19 +134,23 @@ budget if no nested tests are needed. Expiry runs the teardown script, which
 stops the stand: extend while actively needed with `aq extend RES_ID --ttl 1h`
 (no restart), then shut it down and release it when done.
 
-**MCP:** use `queue_submit` / `queue_reserve` with **both** `client: "codex"`
-and `session_id` equal to your shell's `CODEX_THREAD_ID`. The MCP process may
-not inherit it. Supply absolute `cwd` and `teardown_file`; reconcile by the
-returned item ID. Read [the reference](references/aq-reference.md) for MCP fields
-and captured environment. `queue_estimate` needs no session identity.
+**MCP:** use `queue_submit` / `queue_reserve` with `client: "t3"` and
+`session_id` equal to `$T3CODE_THREAD_ID` when running inside T3 Code, or
+`client: "codex"` and `session_id` equal to `$CODEX_THREAD_ID` in standalone
+Codex. The MCP process may not inherit the thread variable. Supply absolute
+`cwd` and `teardown_file`; reconcile by the returned item ID. Read
+[the reference](references/aq-reference.md) for MCP fields and captured
+environment. `queue_estimate` needs no session identity.
 
 ## 4. Get notified, do not poll
 
-After submit/reserve, the daemon sends events through **`codex queue`**, including
-for MCP submissions. **Do not start `aq wait`, an expiry waiter, or a separate
-background-tasks runner** (a v2 sub-agent waiting for its own result, step 3,
-is the exception). Reservation grants, expiry and stand warnings use the
-same delivery; extending a reservation needs no waiter to be re-armed.
+After submit/reserve, the daemon pushes events automatically — via
+**`t3 thread send`** when running inside T3 Code (`T3CODE_THREAD_ID` is set), or
+via **`codex queue`** in standalone Codex — including for MCP submissions. **Do
+not start `aq wait`, an expiry waiter, or a separate background-tasks runner**
+(a v2 sub-agent waiting for its own result, step 3, is the exception).
+Reservation grants, expiry and stand warnings use the same delivery; extending
+a reservation needs no waiter to be re-armed.
 
 Before ending the turn, save a receipt and continuation checkpoint: item ID,
 client/session, command and cwd/project, revision being tested, relevant paths,
@@ -155,7 +159,7 @@ they arrive. Continue independent work; when only the queued result remains,
 end the turn and say what is running and what the notification will resume.
 
 On the next contact, reconcile `aq list --mine`. If identity is ambiguous, use
-`aq list --session "$CODEX_THREAD_ID"`. Finished items with unacknowledged events
+`aq list --session "${T3CODE_THREAD_ID:-$CODEX_THREAD_ID}"`. Finished items with unacknowledged events
 remain discoverable. A sent event is not routinely pushed again: recover by item
 ID rather than resubmitting work just to get another notification.
 

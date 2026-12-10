@@ -315,7 +315,7 @@ func cmdList(c *cmdCtx, args []string) error {
 			return err
 		}
 		if id.SessionID == "" {
-			return usagef("list: --mine needs a session (CODEX_THREAD_ID, CLAUDE_CODE_SESSION_ID, OPENCODE_SESSION_ID, ANTIGRAVITY_CONVERSATION_ID or --session). In Pi, load the aq session extension.")
+			return usagef("list: --mine needs a session (T3CODE_THREAD_ID, CODEX_THREAD_ID, CLAUDE_CODE_SESSION_ID, OPENCODE_SESSION_ID, ANTIGRAVITY_CONVERSATION_ID or --session). In Pi, load the aq session extension.")
 		}
 		*session = id.SessionID
 	} else {

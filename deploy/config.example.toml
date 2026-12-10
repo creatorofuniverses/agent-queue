@@ -91,6 +91,15 @@ name = "agy"
 identity_env = "ANTIGRAVITY_CONVERSATION_ID"
 delivery = "client-wait"
 
+# T3 Code host adapter (single default ~/.t3 instance; for a non-default T3CODE_HOME
+# add "--base-dir", "/path/to/t3-home" before "{session}", and use an absolute path if
+# t3 lives outside the service PATH).
+[[agents]]
+name = "t3"
+identity_env = "T3CODE_THREAD_ID"
+delivery = "push"
+command = ["t3", "thread", "send", "{session}", "{text}"]
+
 [webhook]
 # An empty URL disables operator alerts. The token is read on every attempt.
 url = ""

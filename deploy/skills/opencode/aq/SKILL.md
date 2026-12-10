@@ -135,12 +135,19 @@ call's context: pass neither `client` nor `session_id`. If a tool still answers
 with the name of the OpenCode adapter from the config (`opencode` by default)
 and `session_id` from your tool shell's `$OPENCODE_SESSION_ID`; `queue_list` has
 no `client` argument, pass `session_id` alone (with `mine` and no session aq
-answers "needs a session"). MCP cannot wake you: still start `aq wait ID` in
-the background.
+answers "needs a session"). Outside T3 Code (when `aq` uses the `opencode`
+client-wait adapter), MCP cannot wake you: still start `aq wait ID` in the
+background; inside T3 Code with `T3CODE_THREAD_ID` and the `t3` adapter, the
+daemon pushes via `t3 thread send`.
 
 ## 4. Get woken, do not poll
 
-After `submit`/`reserve`, start `aq wait ID` with the `shell` tool and
+If running inside T3 Code with `T3CODE_THREAD_ID` and the `t3` adapter
+configured (`aq submit` prints no `aq wait` hint), the daemon wakes this thread
+directly via `t3 thread send` (including reservation expiry and stand warnings):
+write a receipt and end the turn without starting `aq wait`.
+
+Otherwise, after `submit`/`reserve`, start `aq wait ID` with the `shell` tool and
 **`background: true`** (not `run_in_background`: OpenCode has no such
 parameter). Its completion wakes this session. Write a receipt into your notes
 or todo: item ID, what it runs, why, and what to do with the result. Continue
@@ -148,7 +155,8 @@ independent work; if nothing else is left, end the turn — do not sleep or poll
 `aq status`. A subagent's tasks are filed under the subagent's own session: the
 parent's `aq list --mine` does not show them.
 
-For reservations also start `aq wait RES_ID --until expiring` in background. It
+Outside T3 Code (or when extending a client-wait reservation that prints the
+waiter hint), for reservations also start `aq wait RES_ID --until expiring` in background. It
 returns before the TTL runs out (extend or release then) or early with a
 `stand_over_declared` or `reservation_idle` warning: handle it (for idle: release
 the reservation unless you will use it soon, and reserve again for the next

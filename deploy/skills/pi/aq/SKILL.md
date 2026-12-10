@@ -21,14 +21,16 @@ aq submit --name tests --memory 4G --cpus 4 --timeout 30m -- \
   bash -lc 'pytest -n "$AQ_CPUS" tests'
 ```
 
-Record the returned item ID, purpose and next action. Use `aq wait ID` to
-wait for completion when you need the result. Pi uses client-wait delivery,
-so finishing a task does not start a new model turn. Do independent work
-before waiting, or resume on the next user turn. Use
-`aq list --mine` to see items and unacknowledged events for the current
-session. Never resubmit just because a wait was interrupted. Use `aq result
-ID` and `aq logs ID --tail 100` for details, then acknowledge handled events
-with `aq ack EVENT_ID`.
+Record the returned item ID, purpose and next action. When running inside T3
+Code with `T3CODE_THREAD_ID` and the `t3` adapter configured (`aq submit` prints
+no `aq wait` hint), the daemon pushes completion and reservation warnings via
+`t3 thread send` and wakes this thread automatically. Outside T3 Code, Pi uses
+client-wait delivery, so finishing a task does not start a new model turn: use
+`aq wait ID` when you need the result, or do independent work before waiting /
+resume on the next user turn. Use `aq list --mine` to see items and
+unacknowledged events for the current session. Never resubmit just because a
+wait was interrupted. Use `aq result ID` and `aq logs ID --tail 100` for
+details, then acknowledge handled events with `aq ack EVENT_ID`.
 
 For Docker Compose or testcontainers reserve a separate stand budget and
 task budget. Pass a unique `aq reserve --docker-project PROJECT` and ensure

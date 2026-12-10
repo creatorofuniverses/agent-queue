@@ -23,7 +23,7 @@ type toolDef struct {
 	InputSchema map[string]any `json:"inputSchema"`
 }
 
-const wakeDescription = "MCP calls cannot wake an idle session: after submitting, Claude Code, OpenCode and Antigravity (agy) run aq wait <id> as a background command, Pi can call aq wait <id> from its shell, and Codex is pinged by the daemon via codex queue."
+const wakeDescription = "MCP calls cannot wake an idle session on their own: inside T3 Code (T3CODE_THREAD_ID) the daemon pushes via t3 thread send; outside T3 Code, Codex is pinged via codex queue, Claude Code, OpenCode and Antigravity (agy) run aq wait <id> in the background, and Pi calls aq wait <id> from its shell."
 
 func toolDefinitions() []toolDef {
 	str := func() map[string]any { return map[string]any{"type": "string"} }
@@ -186,7 +186,7 @@ func toolError(err error) toolResult {
 // logsMaxBytes bounds queue_logs: one progress-bar "line" can be megabytes of agent context.
 const logsMaxBytes = 256 << 10
 
-const identityUnknown = "session identity unknown: pass client and session_id (CLAUDE_CODE_SESSION_ID / CODEX_THREAD_ID / OPENCODE_SESSION_ID / ANTIGRAVITY_CONVERSATION_ID of your session), or no_notify=true. In Pi, load the aq session extension."
+const identityUnknown = "session identity unknown: pass client and session_id (T3CODE_THREAD_ID / CLAUDE_CODE_SESSION_ID / CODEX_THREAD_ID / OPENCODE_SESSION_ID / ANTIGRAVITY_CONVERSATION_ID of your session), or no_notify=true. In Pi, load the aq session extension."
 
 // anotherAdapterNeedsSession refuses another adapter named without a session_id under a
 // usable _meta. No session takes both settings, so the advice names them together:
@@ -239,10 +239,35 @@ func metaAdapter(agents []config.AgentConfig, meta string) (config.AgentConfig, 
 	return found[0], true
 }
 
-// toolIdentity is the identity of queue_submit and queue_reserve: the explicit arguments,
-// then the session OpenCode attaches to the call (_meta), then the process. An ambiguous
-// environment is no identity rather than an error.
+// t3Identity resolves the T3 Code host thread using the same ancestry-aware
+// rules as CLI commands, returning ok only when the unique T3 adapter won.
+func t3Identity(parent client.Parent, agents []config.AgentConfig, env func(string) string) (client.Identity, bool) {
+	var t3 []config.AgentConfig
+	for _, a := range agents {
+		if a.IdentityEnv == config.T3IdentityEnv {
+			t3 = append(t3, a)
+		}
+	}
+	if len(t3) != 1 {
+		return client.Identity{}, false
+	}
+	id, err := client.DetectIdentity(parent, agents, env, "", "")
+	if err != nil || id.ClientType != t3[0].Name || id.SessionID == "" {
+		return client.Identity{}, false
+	}
+	return id, true
+}
+
+// toolIdentity is the identity of queue_submit and queue_reserve: explicit arguments,
+// then T3 Code host routing when hosted by T3 Code, then the session OpenCode attaches
+// to the call (_meta), then the process. An ambiguous environment is no identity rather
+// than an error.
 func toolIdentity(parent client.Parent, agents []config.AgentConfig, env func(string) string, flagClient, flagSession, meta string) (client.Identity, error) {
+	if flagClient == "" && flagSession == "" {
+		if id, ok := t3Identity(parent, agents, env); ok {
+			return id, nil
+		}
+	}
 	adapter, ok := metaAdapter(agents, meta)
 	if !ok || flagClient == "cli" { // no usable _meta, or an explicit cli: as before _meta
 		id, err := client.DetectIdentity(parent, agents, env, flagClient, flagSession)
@@ -359,7 +384,9 @@ func callTool(ctx context.Context, call Caller, parent client.Parent, agents []c
 	case "queue_list":
 		op = "list"
 		if a.Mine && a.SessionID == "" {
-			if _, ok := metaAdapter(agents, meta); ok {
+			if id, ok := t3Identity(parent, agents, env); ok {
+				a.SessionID = id.SessionID
+			} else if _, ok := metaAdapter(agents, meta); ok {
 				a.SessionID = meta
 			} else {
 				id, err := client.DetectIdentity(parent, agents, env, "", "")
@@ -367,7 +394,7 @@ func callTool(ctx context.Context, call Caller, parent client.Parent, agents []c
 					return toolError(err)
 				}
 				if id.SessionID == "" {
-					return toolError(errors.New("list: --mine needs a session (CODEX_THREAD_ID, CLAUDE_CODE_SESSION_ID, OPENCODE_SESSION_ID, ANTIGRAVITY_CONVERSATION_ID or session_id). In Pi, load the aq session extension."))
+					return toolError(errors.New("list: --mine needs a session (T3CODE_THREAD_ID, CODEX_THREAD_ID, CLAUDE_CODE_SESSION_ID, OPENCODE_SESSION_ID, ANTIGRAVITY_CONVERSATION_ID or session_id). In Pi, load the aq session extension."))
 				}
 				a.SessionID = id.SessionID
 			}

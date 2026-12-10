@@ -37,6 +37,12 @@ func TestInstallHints(t *testing.T) {
 			"      add one with a unique name, identity_env = \"ANTIGRAVITY_CONVERSATION_ID\" and delivery = \"client-wait\" (or update the existing \"agy\" adapter) to associate Antigravity's commands with its session.\n"
 		twoAgyAdapters = "hint: [[agents]] in " + path + " has 2 adapters with identity_env = \"ANTIGRAVITY_CONVERSATION_ID\".\n" +
 			"      keep exactly one to associate Antigravity's commands with its session.\n"
+		noT3Adapter = "hint: [[agents]] in " + path + " has no adapter for T3 Code.\n" +
+			"      add one with name = \"t3\", identity_env = \"T3CODE_THREAD_ID\", delivery = \"push\" and command = [\"t3\", \"thread\", \"send\", \"{session}\", \"{text}\"] to wake T3 Code threads.\n"
+		noT3AdapterTaken = "hint: [[agents]] in " + path + " has no adapter for T3 Code.\n" +
+			"      add one with a unique name, identity_env = \"T3CODE_THREAD_ID\", delivery = \"push\" and command = [\"t3\", \"thread\", \"send\", \"{session}\", \"{text}\"] (or update the existing \"t3\" adapter) to wake T3 Code threads.\n"
+		twoT3Adapters = "hint: [[agents]] in " + path + " has 2 adapters with identity_env = \"T3CODE_THREAD_ID\".\n" +
+			"      keep exactly one to wake T3 Code threads.\n"
 		all        = "[stats]\nagent_processes = [\"claude\", \"openclaude\", \"codex\", \"opencode\", \"pi\", \"agy\"]\n"
 		allButName = "[stats]\nagent_processes = [\"claude\", \"codex\"]\n"
 	)
@@ -50,7 +56,7 @@ func TestInstallHints(t *testing.T) {
 		{"a name counts as a whole string", "[stats]\nagent_processes = [\"claude\", \"openclaude-preview\", \"opencode-preview\"]\n", []string{noOpenClaude, noOpenCode}, nil},
 		{"a quoted key", "[stats]\n\"agent_processes\" = [\"claude\", \"openclaude\", \"codex\"]\n", []string{noOpenCode}, []string{"does not list openclaude"}},
 		{"an empty list of names", "[stats]\nagent_processes = []\n", []string{noOpenClaude, noOpenCode}, nil},
-		{"own adapters without OpenCode, Pi and Antigravity", all + "\n[[agents]]\nname = \"claude\"\nidentity_env = \"CLAUDE_CODE_SESSION_ID\"\n", []string{noAdapter, noPiAdapter, noAgyAdapter}, []string{"agent_processes"}},
+		{"own adapters without OpenCode, Pi, Antigravity and T3 Code", all + "\n[[agents]]\nname = \"claude\"\nidentity_env = \"CLAUDE_CODE_SESSION_ID\"\n", []string{noAdapter, noPiAdapter, noAgyAdapter, noT3Adapter}, []string{"agent_processes"}},
 		{"Pi name already used by the old push example", all + "\n[[agents]]\nname = \"pi\"\nidentity_env = \"PI_SESSION\"\ndelivery = \"push\"\ncommand = [\"pi\", \"send\", \"{session}\", \"{text}\"]\n", []string{noPiAdapterTaken}, []string{`add one with name = "pi"`}},
 		{"a renamed Pi adapter counts", "agents = [{ name = 'pi-local', identity_env = 'PI_SESSION_ID', delivery = 'client-wait' }]\n", nil, []string{"has no adapter for Pi", `with identity_env = "PI_SESSION_ID"`}},
 		{"two adapters on the Pi variable", "agents = [{ name = 'pi', identity_env = 'PI_SESSION_ID' }, { name = 'pi-local', identity_env = 'PI_SESSION_ID' }]\n", []string{twoPiAdapters}, []string{"has no adapter for Pi"}},
@@ -64,6 +70,8 @@ func TestInstallHints(t *testing.T) {
 		{"two adapters on the variable", "[[agents]]\nname = \"opencode\"\nidentity_env = \"OPENCODE_SESSION_ID\"\ndelivery = \"client-wait\"\n\n[[agents]]\nname = \"opencode2\"\nidentity_env = \"OPENCODE_SESSION_ID\"\ndelivery = \"client-wait\"\n", []string{twoAdapters}, []string{"has no adapter for OpenCode"}},
 		{"two adapters on the agy variable", all + "\n[[agents]]\nname = \"agy\"\nidentity_env = \"ANTIGRAVITY_CONVERSATION_ID\"\ndelivery = \"client-wait\"\n\n[[agents]]\nname = \"agy2\"\nidentity_env = \"ANTIGRAVITY_CONVERSATION_ID\"\ndelivery = \"client-wait\"\n", []string{twoAgyAdapters}, []string{"has no adapter for Antigravity"}},
 		{"adapter name agy already used with another variable", all + "\n[[agents]]\nname = \"agy\"\nidentity_env = \"CUSTOM_SESSION_ID\"\ndelivery = \"client-wait\"\n", []string{noAgyAdapterTaken}, []string{`name = "agy"`}},
+		{"two adapters on the t3 variable", all + "\n[[agents]]\nname = \"t3\"\nidentity_env = \"T3CODE_THREAD_ID\"\ndelivery = \"push\"\ncommand = [\"t3\", \"thread\", \"send\", \"{session}\", \"{text}\"]\n\n[[agents]]\nname = \"t3-alt\"\nidentity_env = \"T3CODE_THREAD_ID\"\ndelivery = \"push\"\ncommand = [\"t3\", \"thread\", \"send\", \"{session}\", \"{text}\"]\n", []string{twoT3Adapters}, []string{"has no adapter for T3 Code"}},
+		{"adapter name t3 already used with another variable", all + "\n[[agents]]\nname = \"t3\"\nidentity_env = \"CUSTOM_T3_ID\"\ndelivery = \"push\"\ncommand = [\"t3\", \"thread\", \"send\", \"{session}\", \"{text}\"]\n", []string{noT3AdapterTaken}, []string{`name = "t3"`}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -211,6 +211,28 @@ func TestDoctorAdapterUnavailableOutput(t *testing.T) {
 	}
 }
 
+func TestDoctorT3AdapterUnavailableIsWarning(t *testing.T) {
+	checks := notificationChecks([]daemon.AdapterStatus{{Name: "t3", Delivery: "push", OK: false, Detail: "t3 not found in daemon PATH"}}, daemon.WebhookStatus{})
+	if len(checks) != 2 || !checks[0].OK || !checks[0].Warn || checks[0].Code != "ADAPTER_UNAVAILABLE" {
+		t.Fatal(checks)
+	}
+	h := newHarness(t)
+	h.vars["XDG_RUNTIME_DIR"] = "/run/user/1000"
+	old := newDoctorSystem
+	newDoctorSystem = func() doctorSystem {
+		s := newFakeSystem().system()
+		s.PingDetails = func(context.Context, string) ([]daemon.AdapterStatus, daemon.WebhookStatus, error) {
+			return []daemon.AdapterStatus{{Name: "t3", Delivery: "push", Detail: "t3 not found in daemon PATH"}}, daemon.WebhookStatus{}, nil
+		}
+		return s
+	}
+	t.Cleanup(func() { newDoctorSystem = old })
+	code, out, err := h.run("doctor")
+	if code != 0 || !strings.Contains(out, "warn  adapter:t3") || !strings.Contains(out, "ADAPTER_UNAVAILABLE") {
+		t.Fatal(code, out, err)
+	}
+}
+
 // codexSubagentHome writes the rollout of a Codex multi-agent v2 sub-agent "sub" spawned by
 // thread "root", the way Codex records it under $CODEX_HOME/sessions.
 func codexSubagentHome(t *testing.T) string {

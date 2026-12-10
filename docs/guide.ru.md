@@ -58,9 +58,11 @@ just install
   переменной тоже не дают вызову OpenCode сессии — подсказка предлагает
   оставить один;
 - печатает подсказку, если в явном конфиге нет процесса `pi` или `agy`, либо
-  адаптера Pi или Antigravity. Для Pi см. [Pi](#pi); для Antigravity нужны имя
+  адаптера Pi, Antigravity или T3 Code. Для Pi см. [Pi](#pi); для Antigravity нужны имя
   процесса `"agy"` и адаптер `name = "agy"`,
-  `identity_env = "ANTIGRAVITY_CONVERSATION_ID"`, `delivery = "client-wait"`.
+  `identity_env = "ANTIGRAVITY_CONVERSATION_ID"`, `delivery = "client-wait"`;
+  для T3 Code — адаптер `name = "t3"`, `identity_env = "T3CODE_THREAD_ID"`,
+  `delivery = "push"`, `command = ["t3", "thread", "send", "{session}", "{text}"]`.
 - подсказки берутся из конфига в том виде, в каком его читает только что
   собранный `aq`, поэтому верны в любой форме TOML: закомментированная запись
   считается отсутствующей, `agents = []` сохраняет адаптеры по умолчанию и
@@ -978,14 +980,27 @@ command = ["/path/to/send-notification", "{session}", "{text}"]
 ```
 
 Если есть хотя бы один `[[agents]]`, список **заменяет** умолчания целиком:
-`codex` (push), `claude`, `opencode`, `pi` и `agy` (`client-wait`). Конфиг со своим списком
-нуждается и в записях для OpenCode (`identity_env = "OPENCODE_SESSION_ID"`,
-`delivery = "client-wait"`), Pi (`PI_SESSION_ID`) и Antigravity
-(`ANTIGRAVITY_CONVERSATION_ID`) — пока какой-то из них нет, установщик печатает подсказку.
-Команда — argv без shell; также поддерживаются `{event_id}`, `{item_id}`,
-`{kind}`. `delivery = "client-wait"` требует пустую command.
+`t3` и `codex` (push), `claude`, `opencode`, `pi` и `agy` (`client-wait`). Конфиг со своим списком
+нуждается и в записях для T3 Code (`identity_env = "T3CODE_THREAD_ID"`,
+`delivery = "push"`, `command = ["t3", "thread", "send", "{session}", "{text}"]`),
+OpenCode (`identity_env = "OPENCODE_SESSION_ID"`, `delivery = "client-wait"`),
+Pi (`PI_SESSION_ID`) и Antigravity (`ANTIGRAVITY_CONVERSATION_ID`) — пока какой-то из них нет,
+установщик печатает подсказку. Команда — argv без shell; также поддерживаются `{event_id}`,
+`{item_id}`, `{kind}`. `delivery = "client-wait"` требует пустую command.
 
-После submit/reserve Claude запускает `aq wait ID` с `run_in_background` и
+Внутри T3 Code (когда задан `T3CODE_THREAD_ID`) адаптер `t3` имеет приоритет над
+внутренней переменной или файлом сессии агента, поэтому демон будит тред T3 Code
+напрямую через `t3 thread send` (включая Codex, где `codex queue` бьёт в отдельный
+демон Codex вместо сервера T3 Code, а также агентов на `client-wait` вроде Pi или
+Antigravity). Отдельный агент, запущенный вручную из шелла T3-агента, сохраняет
+собственную идентичность. Команда `t3` по умолчанию работает с единственным
+стандартным инстансом `~/.t3`; для нестандартного `T3CODE_HOME` добавьте
+`"--base-dir", "/path/to/t3-home"` в `command` адаптера, а если бинарник `t3`
+лежит вне `PATH` сервиса — укажите его абсолютный путь. На хостах без
+установленного `t3` команда `aq doctor` выводит предупреждение (`WARN`), а не
+ошибку, но реальные заявки от `t3` по-прежнему отклоняются до появления `t3`.
+
+Вне T3 Code после submit/reserve Claude запускает `aq wait ID` с `run_in_background` и
 заканчивает ход; OpenCode делает то же своим инструментом `shell`
 (`background: true`), а Antigravity (`agy`) — через `run_command`
 (`WaitMsBeforeAsync: 500`, с `BypassSandbox: true`, если терминальный sandbox

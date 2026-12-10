@@ -24,7 +24,7 @@ func cmdReserve(c *cmdCtx, args []string) error {
 	priority := fs.String("priority", "normal", "`P`riority: low, normal or high")
 	name := fs.String("name", "", "reservation `NAME`")
 	key := fs.String("key", "", "idempotency `KEY`")
-	flagClient := fs.String("client", "", "agent adapter `NAME` (claude, codex, opencode, pi, agy) or cli")
+	flagClient := fs.String("client", "", "agent adapter `NAME` (t3, claude, codex, opencode, pi, agy) or cli")
 	noNotify := fs.Bool("no-notify", false, "disable session notifications")
 	session := fs.String("session", "", "agent session `ID` to notify (default: detected)")
 	project := fs.String("project", "", "project `DIR` (default: git root of cwd)")
@@ -81,15 +81,21 @@ func cmdExtend(c *cmdCtx, args []string) error {
 	if *ttl == "" || err != nil || d < time.Second {
 		return usagef("extend: --ttl is required and must be a duration of at least 1s")
 	}
-	if err := itemOp(c, "extend", map[string]any{"id": id, "ttl_seconds": int64(d / time.Second)}, *asJSON); err != nil {
+	v, err := itemOpView(c, "extend", map[string]any{"id": id, "ttl_seconds": int64(d / time.Second)}, *asJSON)
+	if err != nil {
 		return err
 	}
-	// The next expiry warning only reaches a client-wait session through a fresh waiter.
+	// The next expiry warning follows the reservation's stored notification route;
+	// fall back to the caller's identity only when the reservation has no adapter owner.
 	cfg := c.clientConfig()
-	if who, err := client.DetectIdentity(c.parentOf(cfg), cfg.Agents, c.env, "", ""); err == nil {
-		if a, ok := cfg.Agent(who.ClientType); ok && a.Delivery == config.DeliveryClientWait {
-			fmt.Fprintf(c.stderr, "hint: to get the next expiry warning, run in background: aq wait %s --until expiring\n", id)
+	clientType := v.ClientType
+	if clientType == "" || clientType == "cli" {
+		if who, err := client.DetectIdentity(c.parentOf(cfg), cfg.Agents, c.env, "", ""); err == nil {
+			clientType = who.ClientType
 		}
+	}
+	if a, ok := cfg.Agent(clientType); ok && a.Delivery == config.DeliveryClientWait {
+		fmt.Fprintf(c.stderr, "hint: to get the next expiry warning, run in background: aq wait %s --until expiring\n", id)
 	}
 	return nil
 }
@@ -121,17 +127,22 @@ func cmdTeardown(c *cmdCtx, args []string) error {
 
 // itemOp calls op and prints the resulting item.
 func itemOp(c *cmdCtx, op string, args any, asJSON bool) error {
+	_, err := itemOpView(c, op, args, asJSON)
+	return err
+}
+
+func itemOpView(c *cmdCtx, op string, args any, asJSON bool) (daemon.ItemView, error) {
 	var v daemon.ItemView
 	if err := c.call(c.ctx, op, args, &v); err != nil {
-		return err
+		return daemon.ItemView{}, err
 	}
 	if asJSON {
-		return printJSON(c, v)
+		return v, printJSON(c, v)
 	}
 	line := fmt.Sprintf("%s %s", v.ID, v.State)
 	if v.State.Terminal() && v.Diagnostic != "" { // how it ended, e.g. the stand's peak against its declaration
 		line += " " + strings.ReplaceAll(v.Diagnostic, "\n", " ")
 	}
 	fmt.Fprintln(c.stdout, line)
-	return nil
+	return v, nil
 }

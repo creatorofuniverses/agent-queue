@@ -437,3 +437,126 @@ func TestDetectIdentityUnderAgy(t *testing.T) {
 		})
 	}
 }
+
+// T3 Code hosts agents either as shared provider servers (codex app-server receives
+// T3CODE_THREAD_ID per shell/MCP call) or per-thread processes (agy acp, pi, claude
+// receive T3CODE_THREAD_ID at startup). Both resolve to the t3 push adapter, while a
+// standalone agent started manually inside a T3 agent's shell keeps its own identity.
+func TestDetectIdentityUnderT3Code(t *testing.T) {
+	names := []string{"claude", "openclaude", "codex", "opencode", "pi", "agy"}
+	t3Var := map[string]string{config.T3IdentityEnv: "t3-thread-1"}
+	shell := fakeProc{name: "bash", environ: noVars}
+	t3Host := fakeProc{name: "t3", environ: noVars}
+	codexSubHome := t.TempDir()
+	mustWrite(t, filepath.Join(codexSubHome, "sessions", "2026", "11", "06", "rollout-2026-11-06T17-09-19-sub.jsonl"),
+		`{"type":"session_meta","payload":{"id":"sub","session_id":"root","thread_source":"subagent","multi_agent_version":"v2"}}`+"\n")
+	for _, tc := range []struct {
+		name      string
+		tree      map[int]fakeProc
+		env       map[string]string
+		files     []sessionFile
+		agents    []config.AgentConfig
+		flagC     string
+		flagS     string
+		want      Identity
+		ambiguous bool
+	}{
+		{
+			name: "codex app-server under T3 Code: per-shell T3CODE_THREAD_ID wins over CODEX_THREAD_ID",
+			tree: chain(shell, fakeProc{name: "codex", environ: noVars}, t3Host),
+			env:  map[string]string{config.T3IdentityEnv: "t3-thread-1", "CODEX_THREAD_ID": "codex-1"},
+			want: Identity{"t3", "t3-thread-1"},
+		},
+		{
+			name: "codex v2 subagent under T3 Code still resolves to T3 thread",
+			tree: chain(shell, fakeProc{name: "codex", environ: noVars}, t3Host),
+			env:  map[string]string{config.T3IdentityEnv: "t3-thread-1", "CODEX_THREAD_ID": "sub", "CODEX_HOME": codexSubHome},
+			want: Identity{"t3", "t3-thread-1"},
+		},
+		{
+			name: "agy acp under T3 Code: startup T3CODE_THREAD_ID wins over ANTIGRAVITY_CONVERSATION_ID",
+			tree: chain(shell, fakeProc{name: "agy", environ: t3Var}, t3Host),
+			env:  map[string]string{config.T3IdentityEnv: "t3-thread-1", config.AgyIdentityEnv: "conv-1"},
+			want: Identity{"t3", "t3-thread-1"},
+		},
+		{
+			name: "t3 launched inside codex hosting agy: t3 host boundary stops outer-agent walk",
+			tree: chain(shell, fakeProc{name: "agy", environ: t3Var}, t3Host, fakeProc{name: "codex", environ: noVars}),
+			env:  map[string]string{config.T3IdentityEnv: "t3-thread-1", config.AgyIdentityEnv: "conv-1"},
+			want: Identity{"t3", "t3-thread-1"},
+		},
+		{
+			name:  "claude under T3 Code: startup T3CODE_THREAD_ID wins over session file",
+			tree:  chain(shell, fakeProc{name: "claude", environ: t3Var}, t3Host),
+			env:   t3Var,
+			files: claudeSession(selfPID + 2),
+			want:  Identity{"t3", "t3-thread-1"},
+		},
+		{
+			name: "standalone claude started inside a T3-hosted agy shell keeps claude identity",
+			tree: chain(shell, fakeProc{name: "claude", environ: map[string]string{config.T3IdentityEnv: "t3-thread-1", config.AgyIdentityEnv: "conv-1"}}, shell, fakeProc{name: "agy", environ: t3Var}, t3Host),
+			env:  map[string]string{config.T3IdentityEnv: "t3-thread-1", config.AgyIdentityEnv: "conv-1", "CLAUDE_CODE_SESSION_ID": "c-1"},
+			want: Identity{"claude", "c-1"},
+		},
+		{
+			name: "standalone claude started inside a T3-hosted codex shell keeps claude identity",
+			tree: chain(shell, fakeProc{name: "claude", environ: map[string]string{config.T3IdentityEnv: "t3-thread-1", "CODEX_THREAD_ID": "codex-1"}}, shell, fakeProc{name: "codex", environ: noVars}, t3Host),
+			env:  map[string]string{config.T3IdentityEnv: "t3-thread-1", "CODEX_THREAD_ID": "codex-1", "CLAUDE_CODE_SESSION_ID": "c-1"},
+			want: Identity{"claude", "c-1"},
+		},
+		{
+			name:  "explicit --client codex overrides T3 Code auto-detection",
+			tree:  chain(shell, fakeProc{name: "codex", environ: noVars}, t3Host),
+			env:   map[string]string{config.T3IdentityEnv: "t3-thread-1", "CODEX_THREAD_ID": "codex-1"},
+			flagC: "codex",
+			want:  Identity{"codex", "codex-1"},
+		},
+		{
+			name:  "unreadable provider environ falls back cleanly and explicit --client t3 --session recovers",
+			tree:  chain(shell, fakeProc{name: "agy"}, t3Host),
+			env:   map[string]string{config.T3IdentityEnv: "t3-thread-1", config.AgyIdentityEnv: "conv-1"},
+			flagC: "t3",
+			flagS: "t3-explicit",
+			want:  Identity{"t3", "t3-explicit"},
+		},
+		{
+			name:      "multiple own inner variables under T3 Code stay ambiguous",
+			tree:      chain(shell, fakeProc{name: "codex", environ: noVars}, t3Host),
+			env:       map[string]string{config.T3IdentityEnv: "t3-thread-1", "CODEX_THREAD_ID": "codex-1", "CLAUDE_CODE_SESSION_ID": "c-1"},
+			ambiguous: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parent := fakeParentNames(t, tc.tree, tc.files, names)
+			agents := tc.agents
+			if agents == nil {
+				agents = config.Default().Agents
+			}
+			got, err := DetectIdentity(parent, agents, envOf(tc.env), tc.flagC, tc.flagS)
+			if tc.ambiguous {
+				if !errors.Is(err, ErrAmbiguousIdentity) {
+					t.Fatalf("DetectIdentity() = %v, %v; want ErrAmbiguousIdentity", got, err)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("DetectIdentity() = %v, %v; want %v", got, err, tc.want)
+			}
+		})
+	}
+	// Hosted Pi with its extension PID record still resolves to T3 Code when T3CODE_THREAD_ID is present.
+	t.Run("pi under T3 Code: startup T3CODE_THREAD_ID wins over Pi extension record", func(t *testing.T) {
+		dir := t.TempDir()
+		env := map[string]string{"AQ_RUNTIME_DIR": dir, config.T3IdentityEnv: "t3-pi-1"}
+		parent := ParentFrom(config.Default(), envOf(env))
+		parent.Self = selfPID
+		parent.ProcRoot = writeTree(t, chain(shell, fakeProc{name: "pi", environ: map[string]string{config.T3IdentityEnv: "t3-pi-1"}}, t3Host))
+		parent.Sessions.ProcRoot = parent.ProcRoot
+		piPID := nearest + 1
+		mustWrite(t, filepath.Join(dir, "pi-sessions", strconv.Itoa(piPID)+".json"), fmt.Sprintf(`{"pid":%d,"sessionId":"pi-session","procStart":"%d"}`, piPID, startTicks))
+		got, err := DetectIdentity(parent, config.Default().Agents, envOf(env), "", "")
+		if err != nil || got != (Identity{"t3", "t3-pi-1"}) {
+			t.Fatalf("DetectIdentity() = %v, %v; want t3 / t3-pi-1", got, err)
+		}
+	})
+}

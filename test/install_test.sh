@@ -26,6 +26,7 @@ absent() {
 adapter_hint='hint: \[\[agents\]\].*OpenCode'
 agy_adapter_hint='hint: \[\[agents\]\].*Antigravity'
 pi_adapter_hint='hint: \[\[agents\]\].*has no adapter for Pi'
+t3_adapter_hint='hint: \[\[agents\]\].*T3 Code'
 
 # A daemon with work in its queue is listed before the restart, which proceeds.
 mkdir -p "$T/bin"
@@ -42,6 +43,7 @@ absent "hint: agent_processes" "$T/out"
 absent "$adapter_hint" "$T/out"
 absent "$agy_adapter_hint" "$T/out"
 absent "$pi_adapter_hint" "$T/out"
+absent "$t3_adapter_hint" "$T/out"
 grep -q "hooks are opt-in" "$T/out"
 grep -q "OpenCode, Pi and Antigravity have no hook" "$T/out"
 
@@ -170,15 +172,17 @@ absent "hint: agent_processes" "$T/out"
 printf '[stats]\nsample_interval = "30s"\n' > "$T/conf/config.toml"
 run >"$T/out"
 absent "hint: agent_processes" "$T/out"
-# Without [[agents]] the default adapters apply, OpenCode's and Antigravity's among them: no hint.
+# Without [[agents]] the default adapters apply, OpenCode's, Antigravity's and T3 Code's among them: no hint.
 absent "$adapter_hint" "$T/out"
 absent "$agy_adapter_hint" "$T/out"
+absent "$t3_adapter_hint" "$T/out"
 # A commented-out block is no block at all.
 printf '[stats]\nagent_processes = ["claude", "openclaude", "codex", "opencode", "pi", "agy"]\n# [[agents]]\n# name = "claude"\n# identity_env = "CLAUDE_CODE_SESSION_ID"\n' > "$T/conf/config.toml"
 run >"$T/out"
 absent "$adapter_hint" "$T/out"
 absent "$agy_adapter_hint" "$T/out"
-# A config with its own [[agents]] and no OpenCode/Antigravity adapter gets hints, and is
+absent "$t3_adapter_hint" "$T/out"
+# A config with its own [[agents]] and no OpenCode/Antigravity/T3 Code adapter gets hints, and is
 # not edited.
 printf '[stats]\nagent_processes = ["claude", "openclaude", "codex", "opencode", "pi", "agy"]\n\n[[agents]]\nname = "codex"\nidentity_env = "CODEX_THREAD_ID"\ndelivery = "push"\n\n[[agents]]\nname = "claude"\nidentity_env = "CLAUDE_CODE_SESSION_ID"\ndelivery = "client-wait"\n' > "$T/conf/config.toml"
 run >"$T/out"
@@ -187,18 +191,22 @@ grep -q 'identity_env = "OPENCODE_SESSION_ID" and delivery = "client-wait"' "$T/
 grep -q 'rejected with "session identity unknown"' "$T/out"
 grep -q "$agy_adapter_hint" "$T/out"
 grep -q 'name = "agy", identity_env = "ANTIGRAVITY_CONVERSATION_ID" and delivery = "client-wait"' "$T/out"
+grep -q "$t3_adapter_hint" "$T/out"
+grep -q 'name = "t3", identity_env = "T3CODE_THREAD_ID", delivery = "push"' "$T/out"
 absent "hint: agent_processes" "$T/out"
 absent 'name = "opencode"' "$T/conf/config.toml"
 absent 'name = "agy"' "$T/conf/config.toml"
+absent 'name = "t3"' "$T/conf/config.toml"
 # A commented-out adapter line is not an adapter.
 printf '\n# name = "opencode"\n# identity_env = "OPENCODE_SESSION_ID"\n' >> "$T/conf/config.toml"
 run >"$T/out"
 grep -q "$adapter_hint" "$T/out"
-# With the OpenCode and Antigravity adapters the hints are gone.
-printf '\n[[agents]]\nname = "opencode"\nidentity_env = "OPENCODE_SESSION_ID"\ndelivery = "client-wait"\n\n[[agents]]\nname = "agy"\nidentity_env = "ANTIGRAVITY_CONVERSATION_ID"\ndelivery = "client-wait"\n' >> "$T/conf/config.toml"
+# With the OpenCode, Antigravity and T3 Code adapters the hints are gone.
+printf '\n[[agents]]\nname = "opencode"\nidentity_env = "OPENCODE_SESSION_ID"\ndelivery = "client-wait"\n\n[[agents]]\nname = "agy"\nidentity_env = "ANTIGRAVITY_CONVERSATION_ID"\ndelivery = "client-wait"\n\n[[agents]]\nname = "t3"\nidentity_env = "T3CODE_THREAD_ID"\ndelivery = "push"\ncommand = ["t3", "thread", "send", "{session}", "{text}"]\n' >> "$T/conf/config.toml"
 run >"$T/out"
 absent "$adapter_hint" "$T/out"
 absent "$agy_adapter_hint" "$T/out"
+absent "$t3_adapter_hint" "$T/out"
 # The former Pi push example occupies the default adapter name. Keep the
 # config intact and guide the user to a replacement or a distinct name.
 printf '\n[[agents]]\nname = "pi"\nidentity_env = "PI_SESSION"\ndelivery = "push"\ncommand = ["pi", "send", "{session}", "{text}"]\n' >> "$T/conf/config.toml"
@@ -238,6 +246,7 @@ run >"$T/out"
 absent "hint: agent_processes" "$T/out"
 absent "$adapter_hint" "$T/out"
 absent "$agy_adapter_hint" "$T/out"
+absent "$t3_adapter_hint" "$T/out"
 # A config without either entry gets both hints.
 printf '[stats]\nagent_processes = ["claude", "codex"]\n\n[[agents]]\nname = "claude"\nidentity_env = "CLAUDE_CODE_SESSION_ID"\n' > "$T/conf/config.toml"
 run >"$T/out"

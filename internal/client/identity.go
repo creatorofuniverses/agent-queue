@@ -53,6 +53,16 @@ func DetectIdentity(parent Parent, agents []config.AgentConfig, env func(string)
 			found = append(found, a)
 		}
 	}
+	if a, ok := resolveWithT3(found, agents); ok {
+		id.ClientType = a.Name
+		if flagSession == "" {
+			id.SessionID = env(a.IdentityEnv)
+		}
+		if isCodex(a) {
+			id.SessionID = codexRootThread(env, id.SessionID)
+		}
+		return id, nil
+	}
 	if len(found) > 1 {
 		return Identity{}, ambiguous(found)
 	}
@@ -66,6 +76,42 @@ func DetectIdentity(parent Parent, agents []config.AgentConfig, env func(string)
 		}
 	}
 	return id, nil
+}
+
+// uniqueT3Adapter returns the T3 Code adapter when exactly one adapter uses T3IdentityEnv.
+func uniqueT3Adapter(agents []config.AgentConfig) (config.AgentConfig, bool) {
+	var found []config.AgentConfig
+	for _, a := range agents {
+		if a.IdentityEnv == config.T3IdentityEnv {
+			found = append(found, a)
+		}
+	}
+	if len(found) != 1 {
+		return config.AgentConfig{}, false
+	}
+	return found[0], true
+}
+
+// resolveWithT3 picks the unique T3 Code adapter when found holds T3 plus at most one
+// hosted agent's variable. Multiple inner agents remain ambiguous.
+func resolveWithT3(found, agents []config.AgentConfig) (config.AgentConfig, bool) {
+	t3, ok := uniqueT3Adapter(agents)
+	if !ok {
+		return config.AgentConfig{}, false
+	}
+	hasT3 := false
+	inner := 0
+	for _, a := range found {
+		if a.IdentityEnv == config.T3IdentityEnv {
+			hasT3 = true
+		} else {
+			inner++
+		}
+	}
+	if hasT3 && inner <= 1 {
+		return t3, true
+	}
+	return config.AgentConfig{}, false
 }
 
 // ambiguous: identity variables of several adapters are set in this environment.

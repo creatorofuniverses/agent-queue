@@ -136,14 +136,21 @@ you: still start `aq wait ID` in the background.
 
 ## 4. Get woken, do not poll
 
-After `submit`/`reserve`, start `aq wait ID` via `run_command` with
+**Inside T3 Code** (when `T3CODE_THREAD_ID` is set and the `t3` adapter is
+configured, so `aq submit` prints no `aq wait` hint): the daemon pushes
+completion, grant, expiry and stand warnings directly via `t3 thread send`.
+Write a receipt, continue independent work, or end the turn — do not start a
+background `aq wait` or expiry waiter.
+
+**Outside T3 Code** (or when `aq submit` prints the `aq wait` hint): after
+`submit`/`reserve`, start `aq wait ID` via `run_command` with
 **`WaitMsBeforeAsync: 500`** (do not use shell `&` or `sleep`). Once it moves to
 the background, do not poll its status: write a receipt into your notes or todo
 (item ID, what it runs, why, and what to do with the result), continue
 independent work, or end the turn (call no more tools) and the system will wake
 you automatically when `aq wait` finishes.
 
-For reservations also start `aq wait RES_ID --until expiring` via `run_command`
+Outside T3 Code, for reservations also start `aq wait RES_ID --until expiring` via `run_command`
 with `WaitMsBeforeAsync: 500`. It returns before the TTL runs out (extend or
 release then) or early with a `stand_over_declared` or `reservation_idle`
 warning: handle it (for idle: release the reservation unless you will use it

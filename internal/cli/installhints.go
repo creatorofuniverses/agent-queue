@@ -37,8 +37,8 @@ func cmdInstallHints(c *cmdCtx, args []string) error {
 	return nil
 }
 
-// installHints is what the config lacks for OpenClaude, OpenCode, Pi and Antigravity, one hint
-// of two lines each. A process name counts only as a whole string, as aq
+// installHints is what the config lacks for OpenClaude, OpenCode, Pi, Antigravity and T3 Code,
+// one hint of two lines each. A process name counts only as a whole string, as aq
 // matches process names. The OpenCode adapter is one whose identity_env is
 // opencodeIdentityEnv, and only one: two give an OpenCode call no session, as
 // none does. The installer never edits the config.
@@ -107,6 +107,21 @@ func installHints(cfg config.Config, path string) []string {
 		hints = append(hints,
 			fmt.Sprintf("hint: [[agents]] in %s has %d adapters with identity_env = %q.\n", path, agy, config.AgyIdentityEnv),
 			"      keep exactly one to associate Antigravity's commands with its session.\n")
+	}
+	switch t3 := adapters[config.T3IdentityEnv]; t3 {
+	case 0:
+		action := fmt.Sprintf("      add one with name = \"t3\", identity_env = %q, delivery = %q and command = [\"t3\", \"thread\", \"send\", \"{session}\", \"{text}\"] to wake T3 Code threads.\n", config.T3IdentityEnv, config.DeliveryPush)
+		if adapterNames["t3"] {
+			action = fmt.Sprintf("      add one with a unique name, identity_env = %q, delivery = %q and command = [\"t3\", \"thread\", \"send\", \"{session}\", \"{text}\"] (or update the existing \"t3\" adapter) to wake T3 Code threads.\n", config.T3IdentityEnv, config.DeliveryPush)
+		}
+		hints = append(hints,
+			fmt.Sprintf("hint: [[agents]] in %s has no adapter for T3 Code.\n", path),
+			action)
+	case 1:
+	default:
+		hints = append(hints,
+			fmt.Sprintf("hint: [[agents]] in %s has %d adapters with identity_env = %q.\n", path, t3, config.T3IdentityEnv),
+			"      keep exactly one to wake T3 Code threads.\n")
 	}
 	return hints
 }
