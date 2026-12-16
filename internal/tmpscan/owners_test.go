@@ -370,6 +370,43 @@ func TestScanAllProcessesFailsClosedOnUnreadableUIDOwnedFD(t *testing.T) {
 	}
 }
 
+func TestScanAllProcessesSkipsCapBearingPtraceRestrictedProc(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses chmod 000")
+	}
+	o := agedFixture(t)
+	o.AllProcesses = true
+	writeFile(t, filepath.Join(o.Root, "old", "a.txt"), "data")
+
+	// Simulate systemd --user: same UID, extra CapPrm, unreadable fd/.
+	pidDir := fakeProcess(t, o, 1359, 0, "systemd", "/")
+	writeFile(t, filepath.Join(pidDir, "status"), fmt.Sprintf(
+		"PPid:\t1\nUid:\t%d\t%d\t%d\t%d\nCapPrm:\t0000000800000000\n",
+		o.UID, o.UID, o.UID, o.UID))
+	fdDir := filepath.Join(pidDir, "fd")
+	makeDir(t, fdDir)
+	must(t, os.Chmod(fdDir, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(fdDir, 0o700) })
+
+	if _, err := Scan(t.Context(), o); err != nil {
+		t.Fatalf("expected capability-bearing process EACCES to be skipped, got %v", err)
+	}
+}
+
+func TestScanAllProcessesAgainstLiveProc(t *testing.T) {
+	if _, err := os.Stat("/proc/self/status"); err != nil {
+		t.Skip("/proc unavailable")
+	}
+	o := agedFixture(t)
+	o.ProcRoot = "/proc"
+	o.AllProcesses = true
+	writeFile(t, filepath.Join(o.Root, "old", "a.txt"), "data")
+
+	if _, err := Scan(t.Context(), o); err != nil {
+		t.Fatalf("AllProcesses scan against live /proc failed: %v", err)
+	}
+}
+
 func TestMountPointsFailsClosedOnUnreadableMountinfo(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root bypasses chmod 000")

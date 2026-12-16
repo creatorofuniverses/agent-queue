@@ -159,7 +159,7 @@ func scanOwners(ctx context.Context, o Options, items []Item) (projectUsage, err
 		}
 		record(p.cwd)
 		if o.AllProcesses || selected[p.pid] || p.cwd == o.Root || strings.HasPrefix(p.cwd, rootPrefix) {
-			if err := readProcessPaths(p.dir, o.UID, o.AllProcesses, record); err != nil {
+			if err := readProcessPaths(o.ProcRoot, p.dir, o.UID, o.AllProcesses, record); err != nil {
 				return projects, fmt.Errorf("inspect pid %d: %w", p.pid, err)
 			}
 		}
@@ -224,21 +224,15 @@ func inAgentOrTask(procDir string, agents, taskSlices []string) bool {
 	return false
 }
 
-func readProcessPaths(procDir string, uid int, strict bool, record func(string)) error {
+func readProcessPaths(procRoot, procDir string, uid int, strict bool, record func(string)) error {
 	fds := filepath.Join(procDir, "fd")
 	entries, err := os.ReadDir(fds)
 	if err != nil {
 		if strict && !isVanishedProcErr(err) {
-			// System daemons running with PR_SET_DUMPABLE=0 (e.g. sshd-session, (sd-pam))
-			// expose root-owned /proc/PID/fd directories even for same-UID sessions; do not
-			// treat those kernel-restricted daemons as fatal, but fail closed if a live
-			// UID-owned fd directory cannot be inspected.
-			if info, serr := os.Stat(fds); serr == nil {
-				if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) == uid || !errors.Is(err, fs.ErrPermission) {
+			if !errors.Is(err, fs.ErrPermission) || !isPtraceRestrictedProc(procRoot, procDir, fds, uid) {
+				if _, serr := os.Stat(procDir); serr == nil || !isVanishedProcErr(serr) {
 					return err
 				}
-			} else if !isVanishedProcErr(serr) {
-				return err
 			}
 		}
 	} else {
@@ -247,6 +241,11 @@ func readProcessPaths(procDir string, uid int, strict bool, record func(string))
 			path, rerr := os.Readlink(fdPath)
 			if rerr != nil {
 				if strict && !isVanishedProcErr(rerr) {
+					if errors.Is(rerr, fs.ErrPermission) && isPtraceRestrictedProc(procRoot, procDir, fds, uid) {
+						// Processes with extra permitted capabilities (e.g. systemd --user)
+						// deny readlink on all fd entries via kernel ptrace_may_access.
+						break
+					}
 					if _, serr := os.Stat(procDir); serr == nil {
 						return rerr
 					}
@@ -260,6 +259,47 @@ func readProcessPaths(procDir string, uid int, strict bool, record func(string))
 		record(procPath(path))
 	})
 	return nil
+}
+
+// isPtraceRestrictedProc reports whether Linux kernel ptrace_may_access
+// legitimately denies inspecting /proc/PID/fd for this same-UID process:
+//   - /proc/PID/fd is owned by another UID (PR_SET_DUMPABLE=0 daemons such as
+//     sshd-session or (sd-pam)), or
+//   - the process holds permitted capabilities beyond our own (such as
+//     systemd --user with CAP_BPF / CAP_CHECKPOINT_RESTORE).
+func isPtraceRestrictedProc(procRoot, procDir, fds string, uid int) bool {
+	if info, err := os.Stat(fds); err == nil {
+		if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != uid {
+			return true
+		}
+	}
+	targetCaps, ok := processCapPrm(procDir)
+	if !ok {
+		return false
+	}
+	selfCaps, _ := processCapPrm(filepath.Join(procRoot, "self"))
+	return targetCaps&^selfCaps != 0
+}
+
+func processCapPrm(procDir string) (uint64, bool) {
+	status, err := os.ReadFile(filepath.Join(procDir, "status"))
+	if err != nil {
+		return 0, false
+	}
+	for line := range strings.SplitSeq(string(status), "\n") {
+		if rest, ok := strings.CutPrefix(line, "CapPrm:"); ok {
+			fields := strings.Fields(rest)
+			if len(fields) == 0 {
+				return 0, false
+			}
+			v, err := strconv.ParseUint(fields[0], 16, 64)
+			if err != nil {
+				return 0, false
+			}
+			return v, true
+		}
+	}
+	return 0, false
 }
 
 func isVanishedProcErr(err error) bool {
