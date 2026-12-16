@@ -526,8 +526,20 @@ func TestDiskWindowDefaultFollowsInterval(t *testing.T) {
 
 func TestDefaultsTmpSessions(t *testing.T) {
 	c := Default()
-	if want := (TmpScanConfig{10 * time.Minute, 24 * time.Hour, 70, 2 << 30}); c.TmpScan != want {
-		t.Errorf("tmp defaults = %+v, want %+v", c.TmpScan, want)
+	wantTmp := TmpScanConfig{
+		ScanInterval: 10 * time.Minute,
+		OrphanAfter:  24 * time.Hour,
+		AlertFull:    70,
+		AlertOrphans: 2 << 30,
+		AutoClean: TmpAutoCleanConfig{
+			Enabled:    false,
+			Cron:       "0 4 * * *",
+			MinOrphans: 2 << 30,
+			ForceGit:   false,
+		},
+	}
+	if c.TmpScan != wantTmp {
+		t.Errorf("tmp defaults = %+v, want %+v", c.TmpScan, wantTmp)
 	}
 	if want := (SessionsConfig{12 * time.Hour, 6 << 30, 3}); c.Sessions != want {
 		t.Errorf("sessions defaults = %+v, want %+v", c.Sessions, want)
@@ -559,8 +571,15 @@ window = "15m"
 	if c.TmpDir != "/dev/shm" {
 		t.Errorf("tmp_dir = %q, want /dev/shm", c.TmpDir)
 	}
-	if want := (TmpScanConfig{5 * time.Minute, 36 * time.Hour, 0, 0}); c.TmpScan != want {
-		t.Errorf("tmp = %+v, want %+v", c.TmpScan, want)
+	wantTmp := TmpScanConfig{
+		ScanInterval: 5 * time.Minute,
+		OrphanAfter:  36 * time.Hour,
+		AlertFull:    0,
+		AlertOrphans: 0,
+		AutoClean:    Default().TmpScan.AutoClean,
+	}
+	if c.TmpScan != wantTmp {
+		t.Errorf("tmp = %+v, want %+v", c.TmpScan, wantTmp)
 	}
 	if want := (SessionsConfig{18 * time.Hour, 4 << 30, 0}); c.Sessions != want {
 		t.Errorf("sessions = %+v, want %+v", c.Sessions, want)
@@ -676,5 +695,78 @@ func TestTmpSessionsRangeValidation(t *testing.T) {
 	c.Sessions.AlertIdleCount = 0
 	if err := c.Validate(64*gib, 16); err != nil {
 		t.Fatalf("zero idle threshold should disable the alarm: %v", err)
+	}
+}
+
+func TestTmpAutoCleanConfig(t *testing.T) {
+	c, err := loadConfigTOML(t, `
+[tmp.auto_clean]
+enabled = true
+cron = "30 3 * * 0"
+min_orphans = "4G"
+force_git = true
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Validate(64*gib, 16); err != nil {
+		t.Fatal(err)
+	}
+	want := TmpAutoCleanConfig{
+		Enabled:    true,
+		Cron:       "30 3 * * 0",
+		MinOrphans: 4 << 30,
+		ForceGit:   true,
+	}
+	if c.TmpScan.AutoClean != want {
+		t.Fatalf("auto_clean = %+v, want %+v", c.TmpScan.AutoClean, want)
+	}
+
+	// Only size trigger enabled (cron disabled).
+	c, err = loadConfigTOML(t, "[tmp.auto_clean]\nenabled = true\ncron = \"\"\nmin_orphans = \"1G\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Validate(64*gib, 16); err != nil {
+		t.Fatalf("size-only auto_clean should be valid: %v", err)
+	}
+
+	// Only cron trigger enabled (size disabled).
+	c, err = loadConfigTOML(t, "[tmp.auto_clean]\nenabled = true\ncron = \"@weekly\"\nmin_orphans = \"0\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Validate(64*gib, 16); err != nil {
+		t.Fatalf("cron-only auto_clean should be valid: %v", err)
+	}
+	if c.TmpScan.AutoClean.MinOrphans != 0 {
+		t.Fatalf("min_orphans = %d, want 0", c.TmpScan.AutoClean.MinOrphans)
+	}
+
+	// Invalid cron rejected even when disabled.
+	c, err = loadConfigTOML(t, "[tmp.auto_clean]\nenabled = false\ncron = \"not a cron\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Validate(64*gib, 16); err == nil || !strings.Contains(err.Error(), "tmp.auto_clean.cron") {
+		t.Fatalf("want cron validation error, got %v", err)
+	}
+
+	// Enabled with neither trigger rejected.
+	c, err = loadConfigTOML(t, "[tmp.auto_clean]\nenabled = true\ncron = \"\"\nmin_orphans = \"0\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Validate(64*gib, 16); err == nil || !strings.Contains(err.Error(), "tmp.auto_clean") {
+		t.Fatalf("want missing trigger error, got %v", err)
+	}
+
+	// Disabled with neither trigger is fine.
+	c, err = loadConfigTOML(t, "[tmp.auto_clean]\nenabled = false\ncron = \"\"\nmin_orphans = \"0\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Validate(64*gib, 16); err != nil {
+		t.Fatalf("disabled auto_clean without triggers should be valid: %v", err)
 	}
 }

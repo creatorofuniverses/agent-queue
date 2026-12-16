@@ -4,12 +4,14 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf16"
 
@@ -156,8 +158,10 @@ func scanOwners(ctx context.Context, o Options, items []Item) (projectUsage, err
 			}
 		}
 		record(p.cwd)
-		if selected[p.pid] || p.cwd == o.Root || strings.HasPrefix(p.cwd, rootPrefix) {
-			readProcessPaths(p.dir, record)
+		if o.AllProcesses || selected[p.pid] || p.cwd == o.Root || strings.HasPrefix(p.cwd, rootPrefix) {
+			if err := readProcessPaths(p.dir, o.UID, o.AllProcesses, record); err != nil {
+				return projects, fmt.Errorf("inspect pid %d: %w", p.pid, err)
+			}
 		}
 	}
 	// Process fds expose socket inodes. The namespace's socket table supplies bound paths.
@@ -220,17 +224,46 @@ func inAgentOrTask(procDir string, agents, taskSlices []string) bool {
 	return false
 }
 
-func readProcessPaths(procDir string, record func(string)) {
+func readProcessPaths(procDir string, uid int, strict bool, record func(string)) error {
 	fds := filepath.Join(procDir, "fd")
-	entries, _ := os.ReadDir(fds)
-	for _, entry := range entries {
-		if path, err := os.Readlink(filepath.Join(fds, entry.Name())); err == nil {
+	entries, err := os.ReadDir(fds)
+	if err != nil {
+		if strict && !isVanishedProcErr(err) {
+			// System daemons running with PR_SET_DUMPABLE=0 (e.g. sshd-session, (sd-pam))
+			// expose root-owned /proc/PID/fd directories even for same-UID sessions; do not
+			// treat those kernel-restricted daemons as fatal, but fail closed if a live
+			// UID-owned fd directory cannot be inspected.
+			if info, serr := os.Stat(fds); serr == nil {
+				if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) == uid || !errors.Is(err, fs.ErrPermission) {
+					return err
+				}
+			} else if !isVanishedProcErr(serr) {
+				return err
+			}
+		}
+	} else {
+		for _, entry := range entries {
+			fdPath := filepath.Join(fds, entry.Name())
+			path, rerr := os.Readlink(fdPath)
+			if rerr != nil {
+				if strict && !isVanishedProcErr(rerr) {
+					if _, serr := os.Stat(procDir); serr == nil {
+						return rerr
+					}
+				}
+				continue
+			}
 			record(procPath(path))
 		}
 	}
 	readProcPaths(filepath.Join(procDir, "maps"), 5, func(path string) {
 		record(procPath(path))
 	})
+	return nil
+}
+
+func isVanishedProcErr(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH)
 }
 
 func readProcPaths(file string, fields int, record func(string)) {

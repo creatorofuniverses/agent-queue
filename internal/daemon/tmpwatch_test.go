@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/creatorofuniverses/agent-queue/internal/config"
+	"github.com/creatorofuniverses/agent-queue/internal/cron"
 	"github.com/creatorofuniverses/agent-queue/internal/model"
 	"github.com/creatorofuniverses/agent-queue/internal/platform"
 	"github.com/creatorofuniverses/agent-queue/internal/protocol"
@@ -509,5 +511,551 @@ func TestTmpCleanRPC(t *testing.T) {
 	// Cached report must reflect the deletion immediately.
 	if cached := d.lastTmp.Load(); cached == nil || len(cached.Items) != 0 || cached.OrphanBytes != 0 {
 		t.Fatalf("expected post-clean scan refresh, got %+v", cached)
+	}
+}
+
+func TestTmpWatchAutoCleanBySize(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		last := &atomic.Pointer[tmpscan.Report]{}
+		cfg := config.Default()
+		cfg.TmpScan.AlertOrphans = 2 * gib
+		alerts := newAlertSet(cfg)
+
+		below := tmpscan.Report{OrphanBytes: gib, Complete: true}
+		incomplete := tmpscan.Report{OrphanBytes: 3 * gib, Complete: false, PartialItems: 1}
+		highCleanable := tmpscan.Report{OrphanBytes: 3 * gib, Complete: true}
+		highStuck := tmpscan.Report{OrphanBytes: 3 * gib, Complete: true}
+		reports := []tmpscan.Report{below, incomplete, highCleanable, highStuck, highStuck}
+		idx := 0
+
+		type cleanCall struct {
+			trigger  string
+			forceGit bool
+		}
+		calls := make(chan cleanCall, 8)
+		var callCount atomic.Int32
+		emitted := make(chan model.Event, 4)
+
+		watch := newTmpWatch(ctx, last, alerts, func(context.Context) (tmpscan.Report, error) {
+			r := reports[idx]
+			idx++
+			r.At = time.Now()
+			return r, nil
+		}, func(_ context.Context, ev model.Event) { emitted <- ev })
+		watch.auto = newTmpAutoClean(config.TmpAutoCleanConfig{
+			Enabled:    true,
+			Cron:       "",
+			MinOrphans: 2 * gib,
+			ForceGit:   true,
+		}, func(_ context.Context, report tmpscan.Report, trigger string, forceGit bool) autoCleanOutcome {
+			n := callCount.Add(1)
+			calls <- cleanCall{trigger, forceGit}
+			if n == 1 {
+				// First clean succeeds and clears orphans.
+				return autoCleanOutcome{
+					cleaned:   true,
+					refreshed: true,
+					report:    tmpscan.Report{At: report.At, Complete: true, OrphanBytes: 0},
+				}
+			}
+			// Subsequent cleans find nothing removable (e.g. skipped dirty git repos).
+			return autoCleanOutcome{}
+		})
+
+		go watch.run(time.Minute)
+		synctest.Wait() // pass 0: below threshold
+		if len(calls) != 0 {
+			t.Fatalf("cleaned below threshold: %+v", <-calls)
+		}
+
+		time.Sleep(time.Minute)
+		synctest.Wait() // pass 1: incomplete report above threshold
+		if len(calls) != 0 {
+			t.Fatalf("cleaned on incomplete scan: %+v", <-calls)
+		}
+
+		time.Sleep(time.Minute)
+		synctest.Wait() // pass 2: complete >= 2 GiB, cleaned -> alert suppressed
+		if len(calls) != 1 {
+			t.Fatalf("want 1 clean call after pass 2, got %d", len(calls))
+		}
+		first := <-calls
+		if first.trigger != "size" || !first.forceGit {
+			t.Fatalf("unexpected clean call after pass 2: %+v", first)
+		}
+		if got := last.Load(); got == nil || got.OrphanBytes != 0 {
+			t.Fatalf("cached report not refreshed after auto-clean: %+v", got)
+		}
+		if len(emitted) != 0 || len(alerts.Active()) != 0 {
+			t.Fatalf("expected no alert when auto-clean cleared orphans, active=%+v", alerts.Active())
+		}
+
+		// Two consecutive passes where auto-clean cannot free the orphans still fire the alert.
+		time.Sleep(time.Minute)
+		synctest.Wait() // pass 3: stuck
+		time.Sleep(time.Minute)
+		synctest.Wait() // pass 4: stuck again -> tmp_orphans fires
+		if len(calls) != 2 {
+			t.Fatalf("want 2 more clean attempts, got %d", len(calls))
+		}
+		if len(emitted) != 1 {
+			t.Fatalf("want tmp_orphans alert when orphans remain after auto-clean, got %d events", len(emitted))
+		}
+		if ev := <-emitted; ev.Kind != model.EventTmpOrphans {
+			t.Fatalf("unexpected event kind: %+v", ev)
+		}
+	})
+}
+
+func TestTmpWatchAutoCleanByCron(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		last := &atomic.Pointer[tmpscan.Report]{}
+		cronHits := make(chan time.Time, 4)
+		// Model persistent deletion so a simultaneous periodic scan (e.g. under UTC)
+		// does not resurrect deleted bytes in the fake scanner.
+		var orphanSize atomic.Uint64
+		orphanSize.Store(100 << 20)
+
+		const expr = "0 4 * * *"
+		sched, err := cron.Parse(expr)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		watch := newTmpWatch(ctx, last, nil, func(context.Context) (tmpscan.Report, error) {
+			return tmpscan.Report{At: time.Now(), Complete: true, OrphanBytes: orphanSize.Load()}, nil
+		}, nil)
+		watch.auto = newTmpAutoClean(config.TmpAutoCleanConfig{
+			Enabled:    true,
+			Cron:       expr,
+			MinOrphans: 0,
+			ForceGit:   false,
+		}, func(_ context.Context, report tmpscan.Report, trigger string, forceGit bool) autoCleanOutcome {
+			if trigger != "cron" || forceGit {
+				t.Errorf("unexpected cron clean args: trigger=%q forceGit=%v", trigger, forceGit)
+			}
+			cronHits <- time.Now()
+			orphanSize.Store(0)
+			return autoCleanOutcome{
+				cleaned:   true,
+				refreshed: true,
+				report:    tmpscan.Report{At: time.Now(), Complete: true, OrphanBytes: 0},
+			}
+		})
+
+		firstWant := sched.Next(time.Now())
+		secondWant := sched.Next(firstWant)
+
+		go watch.run(2 * time.Hour)
+		synctest.Wait()
+		if len(cronHits) != 0 {
+			t.Fatalf("cron clean fired on initial scan: %v", <-cronHits)
+		}
+
+		// One minute before scheduled time: must not have fired.
+		time.Sleep(time.Until(firstWant) - time.Minute)
+		synctest.Wait()
+		if len(cronHits) != 0 {
+			t.Fatalf("cron clean fired early: %v", <-cronHits)
+		}
+
+		// Exact scheduled minute: first cron run fires and refreshes cached report.
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if len(cronHits) != 1 {
+			t.Fatalf("want 1 cron hit at %v, got %d", firstWant, len(cronHits))
+		}
+		if hit := <-cronHits; !hit.Equal(firstWant) {
+			t.Fatalf("first cron hit = %v, want %v", hit, firstWant)
+		}
+		if got := last.Load(); got == nil || got.OrphanBytes != 0 {
+			t.Fatalf("cached report not updated by cron clean: %+v", got)
+		}
+
+		// Five minutes later: must not double-fire.
+		time.Sleep(5 * time.Minute)
+		synctest.Wait()
+		if len(cronHits) != 0 {
+			t.Fatalf("cron clean double-fired: %v", <-cronHits)
+		}
+
+		// Next scheduled occurrence: second cron run fires.
+		orphanSize.Store(50 << 20)
+		time.Sleep(time.Until(secondWant))
+		synctest.Wait()
+		if len(cronHits) != 1 {
+			t.Fatalf("want second cron hit at %v, got %d", secondWant, len(cronHits))
+		}
+		if hit := <-cronHits; !hit.Equal(secondWant) {
+			t.Fatalf("second cron hit = %v, want %v", hit, secondWant)
+		}
+	})
+}
+
+func TestTmpWatchAutoCleanDualTrigger(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		last := &atomic.Pointer[tmpscan.Report]{}
+		var orphanSize atomic.Uint64
+		orphanSize.Store(100 << 20)
+
+		// Schedule cron 3 hours from start in local time so the size trigger fires before it.
+		start := time.Now()
+		cronTarget := start.Add(3 * time.Hour)
+		expr := cronTarget.Format("4 15 * * *")
+		sched, err := cron.Parse(expr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		firstCron := sched.Next(start)
+
+		triggers := make(chan string, 4)
+		watch := newTmpWatch(ctx, last, nil, func(context.Context) (tmpscan.Report, error) {
+			return tmpscan.Report{At: time.Now(), Complete: true, OrphanBytes: orphanSize.Load()}, nil
+		}, nil)
+		watch.auto = newTmpAutoClean(config.TmpAutoCleanConfig{
+			Enabled:    true,
+			Cron:       expr,
+			MinOrphans: 2 * gib,
+			ForceGit:   false,
+		}, func(_ context.Context, report tmpscan.Report, trigger string, _ bool) autoCleanOutcome {
+			triggers <- trigger
+			orphanSize.Store(0)
+			return autoCleanOutcome{
+				cleaned:   true,
+				refreshed: true,
+				report:    tmpscan.Report{At: time.Now(), Complete: true, OrphanBytes: 0},
+			}
+		})
+
+		go watch.run(time.Hour)
+		synctest.Wait() // initial scan: 100 MiB -> no clean
+		if len(triggers) != 0 {
+			t.Fatalf("unexpected early trigger: %s", <-triggers)
+		}
+
+		// Orphans spike before cron: size trigger cleans on the +1h scan.
+		orphanSize.Store(3 * gib)
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if len(triggers) != 1 {
+			t.Fatalf("want 1 trigger at +1h, got %d", len(triggers))
+		}
+		if got := <-triggers; got != "size" {
+			t.Fatalf("want size trigger at +1h, got %q", got)
+		}
+
+		// Smaller orphans accumulate later: cron trigger sweeps them at firstCron.
+		orphanSize.Store(200 << 20)
+		time.Sleep(time.Until(firstCron))
+		synctest.Wait()
+		if len(triggers) != 1 {
+			t.Fatalf("want cron trigger at %v, got %d", firstCron, len(triggers))
+		}
+		if got := <-triggers; got != "cron" {
+			t.Fatalf("want cron trigger at %v, got %q", firstCron, got)
+		}
+	})
+}
+
+func TestTmpWatchCronShutdownBoundsBlockedCleanup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		last := &atomic.Pointer[tmpscan.Report]{}
+		entered, release := make(chan struct{}), make(chan struct{})
+		defer close(release)
+
+		start := time.Now()
+		cronAt := start.Add(time.Hour)
+		expr := cronAt.Format("4 15 * * *")
+
+		watch := newTmpWatch(ctx, last, nil, func(context.Context) (tmpscan.Report, error) {
+			return tmpscan.Report{At: time.Now(), Complete: true, OrphanBytes: 50 << 20}, nil
+		}, nil)
+		watch.auto = newTmpAutoClean(config.TmpAutoCleanConfig{
+			Enabled:    true,
+			Cron:       expr,
+			MinOrphans: 0,
+		}, func(context.Context, tmpscan.Report, string, bool) autoCleanOutcome {
+			close(entered)
+			<-release // Simulate blocked cleanup / contended mutex.
+			return autoCleanOutcome{}
+		})
+
+		done := make(chan struct{})
+		go func() {
+			watch.run(2 * time.Hour)
+			close(done)
+		}()
+
+		time.Sleep(time.Hour)
+		<-entered
+		cancel()
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		select {
+		case <-done:
+		default:
+			t.Fatal("tmpWatch.run did not exit within 5s shutdown bound during blocked cron cleanup")
+		}
+	})
+}
+
+func TestTmpWatchAutoCleanFailedRefreshInvalidatesCacheAndSuppressesAlert(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		last := &atomic.Pointer[tmpscan.Report]{}
+		cfg := config.Default()
+		cfg.TmpScan.AlertOrphans = 2 * gib
+		alerts := newAlertSet(cfg)
+		emitted := make(chan model.Event, 4)
+
+		watch := newTmpWatch(ctx, last, alerts, func(context.Context) (tmpscan.Report, error) {
+			return tmpscan.Report{At: time.Now(), Complete: true, OrphanBytes: 3 * gib}, nil
+		}, func(_ context.Context, ev model.Event) { emitted <- ev })
+		watch.auto = newTmpAutoClean(config.TmpAutoCleanConfig{
+			Enabled:    true,
+			Cron:       "",
+			MinOrphans: 2 * gib,
+		}, func(context.Context, tmpscan.Report, string, bool) autoCleanOutcome {
+			// Deletion succeeded, but post-clean refresh scan failed.
+			return autoCleanOutcome{cleaned: true, refreshed: false}
+		})
+
+		go watch.run(time.Minute)
+		synctest.Wait()
+		time.Sleep(time.Minute)
+		synctest.Wait()
+
+		if got := last.Load(); got != nil {
+			t.Fatalf("expected stale cache invalidated after failed refresh, got %+v", got)
+		}
+		if len(emitted) != 0 || len(alerts.Active()) != 0 {
+			t.Fatalf("expected false tmp_orphans alert suppressed when refresh failed, active=%+v", alerts.Active())
+		}
+	})
+}
+
+func TestTmpWatchRescanCoalescesWithCronCleanupAndIncompleteCronScan(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		last := &atomic.Pointer[tmpscan.Report]{}
+		inClean, release := make(chan struct{}), make(chan struct{})
+
+		start := time.Now()
+		cronAt := start.Add(time.Hour)
+		expr := cronAt.Format("4 15 * * *")
+
+		watch := newTmpWatch(ctx, last, nil, func(context.Context) (tmpscan.Report, error) {
+			// Incomplete report (one unrelated dir timed out) still has orphan bytes to sweep on cron.
+			return tmpscan.Report{At: time.Now(), Complete: false, PartialItems: 1, OrphanBytes: 500 << 20}, nil
+		}, nil)
+		watch.auto = newTmpAutoClean(config.TmpAutoCleanConfig{
+			Enabled:    true,
+			Cron:       expr,
+			MinOrphans: 0,
+		}, func(_ context.Context, _ tmpscan.Report, trigger string, _ bool) autoCleanOutcome {
+			if trigger != "cron" {
+				t.Errorf("want cron trigger, got %q", trigger)
+			}
+			close(inClean)
+			<-release
+			return autoCleanOutcome{
+				cleaned:   true,
+				refreshed: true,
+				report:    tmpscan.Report{At: time.Now(), Complete: true, OrphanBytes: 0},
+			}
+		})
+
+		go watch.run(2 * time.Hour)
+		time.Sleep(time.Hour)
+		<-inClean
+
+		// Concurrent rescan while cron cleanup is in progress must wait and get post-clean report.
+		rescanDone := make(chan tmpscan.Report, 1)
+		go func() {
+			r, err := watch.rescan(ctx)
+			if err != nil {
+				t.Errorf("rescan during cron cleanup: %v", err)
+			}
+			rescanDone <- r
+		}()
+		synctest.Wait()
+		select {
+		case r := <-rescanDone:
+			t.Fatalf("rescan returned pre-clean report while cron cleanup was running: %+v", r)
+		default:
+		}
+
+		close(release)
+		got := <-rescanDone
+		if got.OrphanBytes != 0 {
+			t.Fatalf("rescan got %d orphan bytes, want 0 post-clean", got.OrphanBytes)
+		}
+		if cached := last.Load(); cached == nil || cached.OrphanBytes != 0 {
+			t.Fatalf("cached report = %+v, want 0 orphan bytes", cached)
+		}
+	})
+}
+
+func TestServerAutoCleanTmpAndForceGit(t *testing.T) {
+	root := t.TempDir()
+	plainOrphan := filepath.Join(root, "plain-orphan")
+	if err := os.MkdirAll(plainOrphan, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(plainOrphan, "a.txt"), []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	dirtyRepo := filepath.Join(root, "dirty-repo")
+	if err := os.MkdirAll(dirtyRepo, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("git", "init", "-q", dirtyRepo)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v (%s)", err, out)
+	}
+	if err := os.WriteFile(filepath.Join(dirtyRepo, "untracked.txt"), []byte("wip"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	recentDir := filepath.Join(root, "recent-dir")
+	if err := os.MkdirAll(recentDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	oldTime := now.Add(-48 * time.Hour)
+	for _, p := range []string{plainOrphan, filepath.Join(plainOrphan, "a.txt"), dirtyRepo, filepath.Join(dirtyRepo, "untracked.txt")} {
+		_ = os.Chtimes(p, oldTime, oldTime)
+	}
+	// Walk dirtyRepo to age .git files too so LastWrite reflects oldTime.
+	_ = filepath.Walk(dirtyRepo, func(path string, _ os.FileInfo, err error) error {
+		if err == nil {
+			_ = os.Chtimes(path, oldTime, oldTime)
+		}
+		return nil
+	})
+	// Note: ctime cannot be backdated without root, so evaluate scan with a future Now
+	// while touching recentDir at future - 1h.
+	future := now.Add(48 * time.Hour)
+	recentTime := future.Add(-time.Hour)
+	_ = os.Chtimes(recentDir, recentTime, recentTime)
+
+	d := server{
+		lastTmp: &atomic.Pointer[tmpscan.Report]{},
+		host:    pathFSHost{},
+		tmpOpts: tmpscan.Options{
+			Root:        root,
+			ProcRoot:    t.TempDir(),
+			UID:         os.Getuid(),
+			OrphanAfter: 24 * time.Hour,
+			Now:         func() time.Time { return future },
+		},
+	}
+
+	report, err := tmpscan.Scan(t.Context(), d.tmpOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// force_git = false: removes plainOrphan, skips dirtyRepo, keeps recentDir.
+	outSafe := d.autoCleanTmp(t.Context(), report, "size", false)
+	if !outSafe.cleaned || !outSafe.refreshed {
+		t.Fatalf("expected plain orphan removed and refreshed with force_git=false, got %+v", outSafe)
+	}
+	if _, err := os.Lstat(plainOrphan); !os.IsNotExist(err) {
+		t.Fatalf("expected %s removed, err=%v", plainOrphan, err)
+	}
+	if _, err := os.Lstat(dirtyRepo); err != nil {
+		t.Fatalf("expected %s kept with force_git=false, err=%v", dirtyRepo, err)
+	}
+	if _, err := os.Lstat(recentDir); err != nil {
+		t.Fatalf("expected %s kept, err=%v", recentDir, err)
+	}
+
+	// Second call with force_git = false: nothing removable, returns cleaned=false.
+	if outNoop := d.autoCleanTmp(t.Context(), outSafe.report, "size", false); outNoop.cleaned {
+		t.Fatalf("expected second safe clean to do nothing while only dirty git repo remains, got %+v", outNoop)
+	}
+
+	// force_git = true: removes dirtyRepo too, keeps recentDir.
+	outForce := d.autoCleanTmp(t.Context(), outSafe.report, "cron", true)
+	if !outForce.cleaned || !outForce.refreshed {
+		t.Fatalf("expected dirty repo removed and refreshed with force_git=true, got %+v", outForce)
+	}
+	if _, err := os.Lstat(dirtyRepo); !os.IsNotExist(err) {
+		t.Fatalf("expected %s removed with force_git=true, err=%v", dirtyRepo, err)
+	}
+	if _, err := os.Lstat(recentDir); err != nil {
+		t.Fatalf("expected %s still kept, err=%v", recentDir, err)
+	}
+	if outForce.report.OrphanBytes != 0 {
+		t.Fatalf("expected 0 orphan bytes remaining, got %d", outForce.report.OrphanBytes)
+	}
+}
+
+func TestTmpCleanRPCUnblocksOnContextCancelWhenCleanLockHeld(t *testing.T) {
+	d := server{
+		lastTmp: &atomic.Pointer[tmpscan.Report]{},
+		host:    pathFSHost{},
+		tmpOpts: tmpscan.Options{Root: t.TempDir()},
+	}
+	if err := d.cleanMu.lock(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer d.cleanMu.unlock()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		_, err := d.tmpClean(ctx, tmpclean.ExecuteRequest{})
+		done <- err
+	}()
+
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("tmpClean RPC hung on cleanMu after context cancellation")
+	}
+}
+
+func TestTmpCachePreventsStaleOverwriteAndPostInvalidationResurrection(t *testing.T) {
+	ptr := &atomic.Pointer[tmpscan.Report]{}
+	cache := newTmpCache(ptr)
+	t1 := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	t2 := t1.Add(time.Minute)
+	t3 := t2.Add(time.Minute)
+
+	cache.store(tmpscan.Report{At: t2, OrphanBytes: 10})
+	// Older scan cannot overwrite newer report.
+	cache.store(tmpscan.Report{At: t1, OrphanBytes: 999})
+	if got := ptr.Load(); got == nil || got.OrphanBytes != 10 {
+		t.Fatalf("older scan overwrote newer report: %+v", got)
+	}
+
+	// Invalidation at t2 blocks pre-invalidation scan from repopulating cache.
+	cache.invalidate(t2)
+	cache.store(tmpscan.Report{At: t1, OrphanBytes: 999})
+	if got := ptr.Load(); got != nil {
+		t.Fatalf("stale scan repopulated invalidated cache: %+v", got)
+	}
+
+	// Newer scan at t3 succeeds.
+	cache.store(tmpscan.Report{At: t3, OrphanBytes: 5})
+	if got := ptr.Load(); got == nil || got.OrphanBytes != 5 {
+		t.Fatalf("newer scan after invalidation not stored: %+v", got)
 	}
 }

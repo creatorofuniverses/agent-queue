@@ -166,6 +166,20 @@ alert_full = "70%"
 # Total size threshold for orphans and candidates. "0" turns the alarm off.
 alert_orphans = "2G"
 
+[tmp.auto_clean]
+# Automatic cleanup of orphaned /tmp entries. Off by default.
+enabled = false
+# Cron schedule in local time (5 fields: min hour dom month dow, or
+# @hourly/@daily/@weekly/@monthly). Empty string disables the scheduled trigger.
+cron = "0 4 * * *"
+# Size trigger: clean after a complete scheduled scan once orphan bytes reach
+# this threshold, even before the cron schedule fires. "0" disables it.
+min_orphans = "2G"
+# Include git repositories/worktrees with uncommitted, untracked, stashed or
+# unpushed state (same as `aq tmp clean --force-git`). Never removes aq_task,
+# in_use or live entries.
+force_git = false
+
 [sessions]
 # How long an agent session with known idle time must be idle to count.
 idle_after = "12h"

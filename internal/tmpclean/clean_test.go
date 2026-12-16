@@ -555,3 +555,181 @@ func TestGitStashBlocksUnlessForced(t *testing.T) {
 		t.Fatalf("expected stash to block removal, got targets=%+v skipped=%+v", plan.Targets, plan.Skipped)
 	}
 }
+
+func TestExecuteProtectsOrdinaryProcessOutsideTmp(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	heldDir := filepath.Join(root, "held-by-ordinary-proc")
+	heldFile := filepath.Join(heldDir, "lock.db")
+	if err := os.MkdirAll(heldDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(heldFile, []byte("open"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	future := time.Now().Add(48 * time.Hour)
+	opts := testScanOpts(t, root, future)
+
+	// Fake an ordinary same-UID process working outside /tmp that holds an open fd to heldFile.
+	procDir := filepath.Join(opts.ProcRoot, "4242")
+	if err := os.MkdirAll(filepath.Join(procDir, "fd"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	uid := os.Getuid()
+	if err := os.WriteFile(filepath.Join(procDir, "status"),
+		[]byte(fmt.Sprintf("PPid:\t1\nUid:\t%d\t%d\t%d\t%d\n", uid, uid, uid, uid)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(procDir, "comm"), []byte("python3\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/var/empty", filepath.Join(procDir, "cwd")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(heldFile, filepath.Join(procDir, "fd", "7")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate a periodic scan (AllProcesses=false) that classified heldDir as orphan.
+	report, err := tmpscan.Scan(ctx, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := BuildPlan(ctx, report, PlanRequest{Orphans: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Targets) != 1 {
+		t.Fatalf("expected periodic scan plan to contain heldDir before Execute re-check, got %+v", plan)
+	}
+
+	// Execute enables AllProcesses=true and must refuse to delete heldDir.
+	res, err := Execute(ctx, opts, ExecuteRequest{Targets: plan.Targets, ForceGit: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Removed) != 0 || len(res.Skipped) != 1 || !strings.Contains(res.Skipped[0].Reason, "4242") {
+		t.Fatalf("expected heldDir skipped due to pid 4242, got removed=%+v skipped=%+v", res.Removed, res.Skipped)
+	}
+	if _, err := os.Lstat(heldFile); err != nil {
+		t.Fatalf("heldFile was deleted despite open fd: %v", err)
+	}
+}
+
+func TestExecuteProtectsNestedBindMountAndProtectedStatesWithForceGit(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	dirWithMount := filepath.Join(root, "has-mount")
+	mountedSub := filepath.Join(dirWithMount, "mnt")
+	mountedFile := filepath.Join(mountedSub, "keep.txt")
+	if err := os.MkdirAll(mountedSub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mountedFile, []byte("precious"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	future := time.Now().Add(48 * time.Hour)
+	opts := testScanOpts(t, root, future)
+
+	// First scan without mountinfo so we can build a target, then mount appears before Execute.
+	report, err := tmpscan.Scan(ctx, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := BuildPlan(ctx, report, PlanRequest{Orphans: true, ForceGit: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Targets) != 1 {
+		t.Fatalf("want 1 target, got %+v", plan)
+	}
+
+	// Mount appears in <procRoot>/self/mountinfo before Execute.
+	if err := os.MkdirAll(filepath.Join(opts.ProcRoot, "self"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mountLine := fmt.Sprintf("100 50 0:52 /src %s rw,relatime - tmpfs tmpfs rw\n", mountedSub)
+	if err := os.WriteFile(filepath.Join(opts.ProcRoot, "self", "mountinfo"), []byte(mountLine), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Execute must skip the item and leave mountedFile untouched (even with ForceGit=true).
+	res, err := Execute(ctx, opts, ExecuteRequest{Targets: plan.Targets, ForceGit: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Removed) != 0 || len(res.Skipped) != 1 {
+		t.Fatalf("expected nested mount item skipped, got removed=%+v skipped=%+v", res.Removed, res.Skipped)
+	}
+	if _, err := os.Lstat(mountedFile); err != nil {
+		t.Fatalf("mountedFile was touched: %v", err)
+	}
+
+	// Also verify removeDirFD itself refuses to cross a nested mount if called directly.
+	parentRoot, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parentRoot.Close()
+	err = removeDirFD(parentRoot, "has-mount", plan.Targets[0].Dev, plan.Targets[0].Ino, os.Getuid(),
+		dirWithMount, map[string]bool{mountedSub: true})
+	if err == nil || !strings.Contains(err.Error(), "nested mount point") {
+		t.Fatalf("expected removeDirFD to refuse nested mount, got %v", err)
+	}
+	if _, err := os.Lstat(mountedFile); err != nil {
+		t.Fatalf("removeDirFD deleted mountedFile across mount boundary: %v", err)
+	}
+}
+
+func TestExecuteProtectsMountedAncestor(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	uid := os.Getuid()
+	projDir := filepath.Join(root, fmt.Sprintf("claude-%d", uid), "-proj-mounted")
+	sessDir := filepath.Join(projDir, "sess-1")
+	sessFile := filepath.Join(sessDir, "keep.md")
+	if err := os.MkdirAll(sessDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sessFile, []byte("precious"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	future := time.Now().Add(48 * time.Hour)
+	opts := testScanOpts(t, root, future)
+
+	// Plan before mount appears so we have a valid target for sessDir.
+	report, err := tmpscan.Scan(ctx, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := BuildPlan(ctx, report, PlanRequest{Orphans: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Targets) != 1 || plan.Targets[0].Path != sessDir {
+		t.Fatalf("expected target %s, got %+v", sessDir, plan.Targets)
+	}
+
+	// Now projDir (ancestor of sessDir) becomes a bind mount before Execute.
+	if err := os.MkdirAll(filepath.Join(opts.ProcRoot, "self"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mountLine := fmt.Sprintf("101 50 0:52 /ext %s rw,relatime - tmpfs tmpfs rw\n", projDir)
+	if err := os.WriteFile(filepath.Join(opts.ProcRoot, "self", "mountinfo"), []byte(mountLine), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := Execute(ctx, opts, ExecuteRequest{Targets: plan.Targets, ForceGit: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Removed) != 0 || len(res.Skipped) != 1 {
+		t.Fatalf("expected mounted ancestor session skipped, got removed=%+v skipped=%+v", res.Removed, res.Skipped)
+	}
+	if _, err := os.Lstat(sessFile); err != nil {
+		t.Fatalf("sessFile under mounted ancestor was removed: %v", err)
+	}
+}

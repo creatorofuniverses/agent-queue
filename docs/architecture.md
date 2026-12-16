@@ -408,15 +408,29 @@ On shutdown the loop waits up to five seconds for an in-flight scan. A scan
 that returns after cancellation skips report and alarm updates.
 
 Manual cleanup runs through two socket operations, `tmp_clean_plan` and
-`tmp_clean`, backed by `internal/tmpclean`. Planning runs a fresh scan, selects
-`orphan` entries (or explicit `orphan`/`candidate`/`recent` paths), and unless
-`force_git` is set verifies every root or nested `.git` entry with
-`--no-optional-locks` (clean working tree, remote tracking branches present,
-published commits, no stashes). Execution serializes behind a daemon mutex,
-re-scans `/tmp`, re-verifies each target's device/inode, `last_write`, state
-and git checks, removes directories through `os.Root` descriptors (restoring
-`u+rwx` on owned read-only subtrees and removing or pruning linked worktrees in
-their main repository), and refreshes the cached inventory afterwards.
+`tmp_clean`, backed by `internal/tmpclean`. Planning runs a fresh scan across
+all same-UID processes, selects `orphan` entries (or explicit
+`orphan`/`candidate`/`recent` paths), and unless `force_git` is set verifies
+every root or nested `.git` entry with `--no-optional-locks` (clean working
+tree, remote tracking branches present, published commits, no stashes).
+Execution serializes behind a daemon mutex, re-scans `/tmp` once for the batch
+across all same-UID processes and `/proc/self/mountinfo` mount points,
+re-verifies each target's device/inode, `last_write`, state and git checks,
+removes directories through `os.Root` descriptors without crossing mount
+boundaries (restoring `u+rwx` on owned read-only subtrees and removing or
+pruning linked worktrees in their main repository), and refreshes the cached
+inventory afterwards (invalidating it if the refresh scan fails).
+
+Optional automatic cleanup (`[tmp.auto_clean]`, off by default) reuses the same
+`internal/tmpclean` planner, executor, and daemon mutex inside tracked
+`tmpWatch` passes so shutdown bounds and `rescan` coalescing apply uniformly.
+It supports two independent triggers: a size threshold (`min_orphans`) checked
+after each complete scheduled scan before feeding `tmp_orphans` alerts, and a
+5-field cron schedule (`cron`, parsed by `internal/cron` in local time with
+DST-safe monotonic stepping) that sweeps orphans regardless of size.
+`force_git` controls whether git safety skips apply; `aq_task`, `in_use`
+(including items with nested mounts or open fds from any same-UID process),
+`live`, `candidate`, and `recent` entries are never removed automatically.
 
 Retention removes old logs and history while preserving active items, including
 reservations whose cleanup failed. Defaults and controls are in the

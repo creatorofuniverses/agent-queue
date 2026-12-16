@@ -126,6 +126,7 @@ func Run(ctx context.Context, paths config.Paths, cfg config.Config, exec platfo
 		lastTmp:       &atomic.Pointer[tmpscan.Report]{},
 		alerts:        newAlertSet(cfg),
 	}
+	d.tmpCache = newTmpCache(d.lastTmp)
 	d.recovering.Store(true)
 	if err := sched.Recover(ctx); err != nil {
 		return fmt.Errorf("recover: %w", err)
@@ -144,6 +145,8 @@ func Run(ctx context.Context, paths config.Paths, cfg config.Config, exec platfo
 	watch := newTmpWatch(runCtx, d.lastTmp, d.alerts, func(ctx context.Context) (tmpscan.Report, error) {
 		return tmpscan.Scan(ctx, tmpOpts)
 	}, emit)
+	watch.cache = d.tmpCache
+	watch.auto = newTmpAutoClean(cfg.TmpScan.AutoClean, d.autoCleanTmp)
 	d.rescan = watch.rescan
 
 	schedDone := make(chan struct{})
@@ -224,8 +227,9 @@ type server struct {
 	sessionReader agentsess.Reader
 	lastSessions  *atomic.Pointer[[]agentsess.Session]
 	lastTmp       *atomic.Pointer[tmpscan.Report]
+	tmpCache      *tmpCache
 	tmpOpts       tmpscan.Options
-	cleanMu       sync.Mutex
+	cleanMu       ctxMutex
 	alerts        *alertSet
 	rescan        func(context.Context) (tmpscan.Report, error)
 	recovering    atomic.Bool

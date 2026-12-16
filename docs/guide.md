@@ -377,17 +377,26 @@ aq tmp clean --orphans --force-git --yes  # include dirty/unpushed/no-remote git
 aq tmp clean /tmp/old-dir                 # remove an explicit orphan, candidate or recent path
 ```
 
-`aq tmp clean` never removes entries in state `aq_task`, `in_use`, or `live`,
-and nothing is deleted automatically. `--orphans` selects only `orphan` entries;
-explicit paths may select `orphan`, `candidate`, or `recent` entries under the
-scan root. By default any git repository or linked worktree (at root or nested)
-with uncommitted or untracked changes, stashes, local-only commits, or no remote
-tracking branches is skipped; pass `--force-git` to include them. Right before
-removing each entry, the daemon re-scans `/tmp` and verifies device/inode,
-ownership, last-write time, active processes, and state, then deletes through
-open directory descriptors (and deregisters or prunes linked worktrees in their
-main repository). `--all` shows every planned and skipped item instead of the
-20 largest; `--json` requires `--dry-run` or `--yes`.
+`aq tmp clean` never removes entries in state `aq_task`, `in_use`, or `live`.
+By default cleanup is manual-only; you can enable automatic orphan cleanup by
+setting `enabled = true` under `[tmp.auto_clean]`, which supports a dual
+trigger: a cron schedule (`cron`, default `"0 4 * * *"` in local time; `""`
+disables it) and/or a size threshold (`min_orphans`, default `"2G"`, triggered
+after a complete scheduled scan once orphan bytes reach the threshold; `"0"`
+disables it), plus `force_git = true` (default `false`) to allow automatic
+removal of dirty or unpushed git repositories/worktrees. `--orphans` selects
+only `orphan` entries; explicit paths may select `orphan`, `candidate`, or
+`recent` entries under the scan root. By default any git repository or linked
+worktree (at root or nested) with uncommitted or untracked changes, stashes,
+local-only commits, or no remote tracking branches is skipped; pass
+`--force-git` for manual runs (or set `[tmp.auto_clean] force_git = true` for
+automatic runs) to include them. Before executing the batch, the daemon
+re-scans `/tmp` across all same-UID processes and nested mount points, verifies
+each entry's device/inode, ownership, last-write time, active processes, and
+state, then deletes through open directory descriptors without crossing mount
+boundaries (and deregisters or prunes linked worktrees in their main
+repository). `--all` shows every planned and skipped item instead of the 20
+largest; `--json` requires `--dry-run` or `--yes`.
 
 | State | Meaning |
 |---|---|

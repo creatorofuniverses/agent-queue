@@ -298,3 +298,89 @@ func TestScanUsesConfiguredTaskSliceAndAgentArgv0(t *testing.T) {
 		})
 	}
 }
+
+func TestScanAllProcessesFindsOrdinaryProcessOutsideTmp(t *testing.T) {
+	o := agedFixture(t)
+	held := filepath.Join(o.Root, "held-dir", "data.bin")
+	writeFile(t, held, "in use")
+	pidDir := fakeProcess(t, o, 301, 0, "python3", "/home/user/project")
+	makeDir(t, filepath.Join(pidDir, "fd"))
+	must(t, os.Symlink(held, filepath.Join(pidDir, "fd", "4")))
+
+	// Default scan skips unselected process fds; AllProcesses catches it.
+	if item := itemAt(t, scanFixture(t, o), "held-dir"); item.State != "orphan" {
+		t.Fatalf("default scan state = %s, want orphan", item.State)
+	}
+	o.AllProcesses = true
+	item := itemAt(t, scanFixture(t, o), "held-dir")
+	if item.State != "in_use" || !slices.Equal(item.PIDs, []int{301}) {
+		t.Fatalf("AllProcesses scan = %+v, want in_use with pid 301", item)
+	}
+}
+
+func TestScanNestedMountMarkedPartialInUse(t *testing.T) {
+	o := agedFixture(t)
+	parent := filepath.Join(o.Root, "with-mount")
+	mounted := filepath.Join(parent, "sub mount")
+	writeFile(t, filepath.Join(mounted, "secret.txt"), "keep")
+	// Simulate a same-device bind mount via <procRoot>/self/mountinfo (escaped space \040).
+	escaped := strings.ReplaceAll(mounted, " ", `\040`)
+	writeFile(t, filepath.Join(o.ProcRoot, "self", "mountinfo"),
+		fmt.Sprintf("100 50 0:52 /other %s rw,relatime - tmpfs tmpfs rw\n", escaped))
+
+	r := scanFixture(t, o)
+	item := itemAt(t, r, "with-mount")
+	if !item.Partial || item.State != "in_use" {
+		t.Fatalf("nested mount item = %+v, want partial in_use", item)
+	}
+	if !r.Complete {
+		t.Fatalf("nested mount should not falsify report.Complete")
+	}
+}
+
+func TestScanBindMountedClaudeProjectNotTraversed(t *testing.T) {
+	o := agedFixture(t)
+	projectDir := filepath.Join(o.Root, fmt.Sprintf("claude-%d", o.UID), "-proj-mounted")
+	sessionDir := filepath.Join(projectDir, "sess-1")
+	writeFile(t, filepath.Join(sessionDir, "note.md"), "mounted")
+	writeFile(t, filepath.Join(o.ProcRoot, "self", "mountinfo"),
+		fmt.Sprintf("101 50 0:52 /external %s rw,relatime - tmpfs tmpfs rw\n", projectDir))
+
+	r := scanFixture(t, o)
+	if len(r.Items) != 1 || r.Items[0].Path != projectDir || !r.Items[0].Partial || r.Items[0].State != "in_use" {
+		t.Fatalf("expected bind-mounted claude project kept as single partial in_use item, got %+v", r.Items)
+	}
+}
+
+func TestScanAllProcessesFailsClosedOnUnreadableUIDOwnedFD(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses chmod 000")
+	}
+	o := agedFixture(t)
+	o.AllProcesses = true
+	writeFile(t, filepath.Join(o.Root, "old", "a.txt"), "data")
+	pidDir := fakeProcess(t, o, 404, 0, "python3", "/work")
+	fdDir := filepath.Join(pidDir, "fd")
+	makeDir(t, fdDir)
+	must(t, os.Chmod(fdDir, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(fdDir, 0o700) })
+
+	if _, err := Scan(t.Context(), o); err == nil {
+		t.Fatal("expected AllProcesses scan to fail closed when live UID-owned fd dir is unreadable")
+	}
+}
+
+func TestMountPointsFailsClosedOnUnreadableMountinfo(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses chmod 000")
+	}
+	procRoot := t.TempDir()
+	mi := filepath.Join(procRoot, "self", "mountinfo")
+	writeFile(t, mi, "")
+	must(t, os.Chmod(mi, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(mi, 0o600) })
+
+	if _, err := MountPoints(procRoot, t.TempDir()); err == nil {
+		t.Fatal("expected MountPoints to fail closed on unreadable mountinfo")
+	}
+}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
+	"github.com/creatorofuniverses/agent-queue/internal/cron"
 	"github.com/creatorofuniverses/agent-queue/internal/units"
 )
 
@@ -97,10 +98,18 @@ type DiskConfig struct {
 	AlertWindow time.Duration
 }
 
+type TmpAutoCleanConfig struct {
+	Enabled    bool
+	Cron       string // 5-field cron or @hourly/@daily/@weekly/@monthly; empty disables
+	MinOrphans uint64 // bytes, 0 disables the size trigger
+	ForceGit   bool
+}
+
 type TmpScanConfig struct {
 	ScanInterval, OrphanAfter time.Duration
 	AlertFull                 float64 // percent, 0 off
 	AlertOrphans              uint64  // bytes, 0 off
+	AutoClean                 TmpAutoCleanConfig
 }
 
 type SessionsConfig struct {
@@ -153,10 +162,21 @@ func Default() Config {
 		Retention: RetentionConfig{7 * 24 * time.Hour, 5 * gib, 90 * 24 * time.Hour, 30 * 24 * time.Hour, 2 * 24 * time.Hour},
 		Stats:     StatsConfig{30 * time.Second, []string{"claude", "openclaude", "codex", "opencode", "pi", "agy"}},
 		Disk:      DiskConfig{50 * gib, 10 * time.Minute},
-		TmpScan:   TmpScanConfig{10 * time.Minute, 24 * time.Hour, 70, 2 * gib},
-		Sessions:  SessionsConfig{12 * time.Hour, 6 * gib, 3},
-		Host:      HostAlertsConfig{75},
-		Alerts:    AlertsConfig{10 * time.Minute},
+		TmpScan: TmpScanConfig{
+			ScanInterval: 10 * time.Minute,
+			OrphanAfter:  24 * time.Hour,
+			AlertFull:    70,
+			AlertOrphans: 2 * gib,
+			AutoClean: TmpAutoCleanConfig{
+				Enabled:    false,
+				Cron:       "0 4 * * *",
+				MinOrphans: 2 * gib,
+				ForceGit:   false,
+			},
+		},
+		Sessions: SessionsConfig{12 * time.Hour, 6 * gib, 3},
+		Host:     HostAlertsConfig{75},
+		Alerts:   AlertsConfig{10 * time.Minute},
 		Agents: []AgentConfig{
 			{"codex", "CODEX_THREAD_ID", DeliveryPush, []string{"codex", "queue", "--thread", "{session}", "--message", "{text}"}},
 			{"claude", "CLAUDE_CODE_SESSION_ID", DeliveryClientWait, nil},
@@ -233,6 +253,12 @@ type rawConfig struct {
 		OrphanAfter  *string `toml:"orphan_after"`
 		AlertFull    *string `toml:"alert_full"`
 		AlertOrphans *string `toml:"alert_orphans"`
+		AutoClean    struct {
+			Enabled    *bool   `toml:"enabled"`
+			Cron       *string `toml:"cron"`
+			MinOrphans *string `toml:"min_orphans"`
+			ForceGit   *bool   `toml:"force_git"`
+		} `toml:"auto_clean"`
 	} `toml:"tmp"`
 	Sessions struct {
 		IdleAfter      *string `toml:"idle_after"`
@@ -371,6 +397,16 @@ func Load(path string) (Config, error) {
 	dur("tmp.orphan_after", raw.TmpScan.OrphanAfter, &c.TmpScan.OrphanAfter)
 	percent("tmp.alert_full", raw.TmpScan.AlertFull, &c.TmpScan.AlertFull)
 	alertSize("tmp.alert_orphans", raw.TmpScan.AlertOrphans, &c.TmpScan.AlertOrphans)
+	if v := raw.TmpScan.AutoClean.Enabled; v != nil {
+		c.TmpScan.AutoClean.Enabled = *v
+	}
+	if v := raw.TmpScan.AutoClean.Cron; v != nil {
+		c.TmpScan.AutoClean.Cron = strings.TrimSpace(*v)
+	}
+	alertSize("tmp.auto_clean.min_orphans", raw.TmpScan.AutoClean.MinOrphans, &c.TmpScan.AutoClean.MinOrphans)
+	if v := raw.TmpScan.AutoClean.ForceGit; v != nil {
+		c.TmpScan.AutoClean.ForceGit = *v
+	}
 	dur("sessions.idle_after", raw.Sessions.IdleAfter, &c.Sessions.IdleAfter)
 	alertSize("sessions.alert_memory", raw.Sessions.AlertMemory, &c.Sessions.AlertMemory)
 	if v := raw.Sessions.AlertIdleCount; v != nil {
@@ -677,6 +713,14 @@ func (c Config) validatePlan4() error {
 		return fmt.Errorf("sessions.idle_after must be positive")
 	case c.Sessions.AlertIdleCount < 0:
 		return fmt.Errorf("sessions.alert_idle_count must be non-negative")
+	}
+	if ac := c.TmpScan.AutoClean; ac.Cron != "" {
+		if _, err := cron.Parse(ac.Cron); err != nil {
+			return fmt.Errorf("tmp.auto_clean.cron: %w", err)
+		}
+	}
+	if ac := c.TmpScan.AutoClean; ac.Enabled && ac.Cron == "" && ac.MinOrphans == 0 {
+		return fmt.Errorf("tmp.auto_clean: enabled requires cron or min_orphans")
 	}
 	for _, n := range c.Stats.AgentProcesses {
 		if n == "" || strings.Contains(n, "/") {

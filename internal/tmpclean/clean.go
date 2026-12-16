@@ -182,12 +182,19 @@ func Execute(ctx context.Context, scanOpts tmpscan.Options, req ExecuteRequest) 
 	if len(req.Targets) == 0 {
 		return res, nil
 	}
+	// Before deleting anything, inspect every same-UID process (not only agent/task
+	// trees) so open files held by ordinary processes outside /tmp are protected.
+	scanOpts.AllProcesses = true
 	report, err := tmpscan.Scan(ctx, scanOpts)
 	if err != nil {
 		return Result{}, err
 	}
 	root := filepath.Clean(report.Root)
 	rootPrefix := strings.TrimSuffix(root, string(filepath.Separator)) + string(filepath.Separator)
+	mounts, err := tmpscan.MountPoints(scanOpts.ProcRoot, root)
+	if err != nil {
+		return Result{}, err
+	}
 
 	byPath := make(map[string]tmpscan.Item, len(report.Items))
 	for _, it := range report.Items {
@@ -241,7 +248,12 @@ func Execute(ctx context.Context, scanOpts tmpscan.Options, req ExecuteRequest) 
 			}
 		}
 
-		if err := removeTarget(ctx, root, scanOpts.UID, target, item.Gits, req.ForceGit); err != nil {
+		if hasMountConflict(root, p, mounts) {
+			res.Skipped = append(res.Skipped, skippedFromItem(item, "mount point on or inside path"))
+			continue
+		}
+
+		if err := removeTarget(ctx, root, scanOpts.UID, target, item.Gits, req.ForceGit, mounts); err != nil {
 			res.Skipped = append(res.Skipped, skippedFromItem(item, err.Error()))
 			continue
 		}
@@ -297,9 +309,29 @@ func skippedFromItem(item tmpscan.Item, reason string) Skipped {
 	}
 }
 
+// hasMountConflict reports whether path itself, any descendant of path, or any
+// ancestor strictly between scanRoot and path is an active mount point.
+func hasMountConflict(scanRoot, path string, mounts map[string]bool) bool {
+	if len(mounts) == 0 {
+		return false
+	}
+	for cur := filepath.Clean(path); cur != scanRoot && strings.HasPrefix(cur, strings.TrimSuffix(scanRoot, string(filepath.Separator))+string(filepath.Separator)); cur = filepath.Dir(cur) {
+		if mounts[cur] {
+			return true
+		}
+	}
+	prefix := strings.TrimSuffix(path, string(filepath.Separator)) + string(filepath.Separator)
+	for mp := range mounts {
+		if strings.HasPrefix(mp, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 // removeTarget validates filesystem identity through open directory descriptors
-// and removes the target without following symlinks or escaping the scan root.
-func removeTarget(ctx context.Context, scanRoot string, uid int, target Target, gits []string, forceGit bool) error {
+// and removes the target without following symlinks, crossing mounts, or escaping the scan root.
+func removeTarget(ctx context.Context, scanRoot string, uid int, target Target, gits []string, forceGit bool, mounts map[string]bool) error {
 	rel, err := filepath.Rel(scanRoot, target.Path)
 	if err != nil {
 		return fmt.Errorf("resolve path: %w", err)
@@ -365,7 +397,7 @@ func removeTarget(ctx context.Context, scanRoot string, uid int, target Target, 
 			}
 		} else {
 			// Restore u+rwx inside the verified directory and retry once before falling back.
-			if rerr := restoreOwnedPerms(parentRoot, entryName, target.Dev, target.Ino, uid); rerr == nil {
+			if rerr := restoreOwnedPerms(parentRoot, entryName, target.Dev, target.Ino, uid, target.Path, mounts); rerr == nil {
 				if err := gitWorktreeRemove(ctx, rootMainRepo, target.Path, forceGit); err == nil {
 					if _, statErr := parentRoot.Lstat(entryName); errors.Is(statErr, fs.ErrNotExist) {
 						if cleanupEmptyParent != nil {
@@ -382,7 +414,7 @@ func removeTarget(ctx context.Context, scanRoot string, uid int, target Target, 
 		}
 	}
 
-	if err := removeDirFD(parentRoot, entryName, target.Dev, target.Ino, uid); err != nil {
+	if err := removeDirFD(parentRoot, entryName, target.Dev, target.Ino, uid, target.Path, mounts); err != nil {
 		return err
 	}
 	for _, repo := range nestedMainRepos {
@@ -493,7 +525,7 @@ func openVerifiedDir(parent *os.Root, name string, wantDev, wantIno uint64, uid 
 	return r, after, nil
 }
 
-func restoreOwnedPerms(parent *os.Root, name string, wantDev, wantIno uint64, uid int) error {
+func restoreOwnedPerms(parent *os.Root, name string, wantDev, wantIno uint64, uid int, absPath string, mounts map[string]bool) error {
 	r, after, err := openVerifiedDir(parent, name, wantDev, wantIno, uid)
 	if err != nil {
 		return err
@@ -502,11 +534,15 @@ func restoreOwnedPerms(parent *os.Root, name string, wantDev, wantIno uint64, ui
 	if after.Mode().Perm()&0o700 != 0o700 {
 		_ = r.Chmod(".", after.Mode().Perm()|0o700)
 	}
-	return chmodTree(r, ".", uid)
+	return chmodTree(r, ".", wantDev, uid, absPath, mounts)
 }
 
-// removeDirFD empties the verified directory through its own fd, then unlinks the empty directory.
-func removeDirFD(parent *os.Root, name string, wantDev, wantIno uint64, uid int) error {
+// removeDirFD empties the verified directory through its own fd without crossing
+// mount boundaries, then unlinks the empty directory.
+func removeDirFD(parent *os.Root, name string, wantDev, wantIno uint64, uid int, absPath string, mounts map[string]bool) error {
+	if mounts[absPath] {
+		return fmt.Errorf("nested mount point at %s", absPath)
+	}
 	r, after, err := openVerifiedDir(parent, name, wantDev, wantIno, uid)
 	if err != nil {
 		return err
@@ -520,7 +556,7 @@ func removeDirFD(parent *os.Root, name string, wantDev, wantIno uint64, uid int)
 		return fmt.Errorf("read directory: %w", err)
 	}
 	for _, entry := range entries {
-		if err := removeChild(r, entry.Name(), uid); err != nil {
+		if err := removeTreeNoCrossMount(r, entry.Name(), wantDev, uid, absPath, mounts); err != nil {
 			r.Close()
 			return fmt.Errorf("remove %s: %w", entry.Name(), err)
 		}
@@ -537,27 +573,85 @@ func removeDirFD(parent *os.Root, name string, wantDev, wantIno uint64, uid int)
 	return nil
 }
 
-func removeChild(r *os.Root, name string, uid int) error {
-	if err := r.RemoveAll(name); err == nil {
-		return nil
+// removeTreeNoCrossMount recursively removes rel inside r without descending into
+// symlinks, cross-device mounts, or same-device bind mounts listed in mounts.
+func removeTreeNoCrossMount(r *os.Root, rel string, wantDev uint64, uid int, absParent string, mounts map[string]bool) error {
+	info, err := r.Lstat(rel)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
 	}
-	_ = chmodTree(r, name, uid)
-	return r.RemoveAll(name)
+	sys, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fmt.Errorf("cannot read device for %s", rel)
+	}
+	absPath := filepath.Join(absParent, rel)
+	if uint64(sys.Dev) != wantDev || mounts[absPath] {
+		return fmt.Errorf("nested mount point at %s", absPath)
+	}
+	if info.Mode()&fs.ModeSymlink != 0 || !info.IsDir() {
+		return r.Remove(rel)
+	}
+	if int(sys.Uid) == uid && info.Mode().Perm()&0o700 != 0o700 {
+		_ = r.Chmod(rel, info.Mode().Perm()|0o700)
+	}
+	sub, err := r.OpenRoot(rel)
+	if err != nil {
+		return err
+	}
+	subInfo, err := sub.Stat(".")
+	if err != nil {
+		sub.Close()
+		return err
+	}
+	subSys, ok := subInfo.Sys().(*syscall.Stat_t)
+	if !ok || !os.SameFile(info, subInfo) || uint64(subSys.Dev) != wantDev {
+		sub.Close()
+		return fmt.Errorf("replaced or mounted while opening %s", absPath)
+	}
+	entries, err := fs.ReadDir(sub.FS(), ".")
+	if err != nil {
+		sub.Close()
+		return err
+	}
+	for _, entry := range entries {
+		if err := removeTreeNoCrossMount(sub, entry.Name(), wantDev, uid, absPath, mounts); err != nil {
+			sub.Close()
+			return err
+		}
+	}
+	if err := sub.Close(); err != nil {
+		return err
+	}
+	return r.Remove(rel)
 }
 
-func chmodTree(r *os.Root, path string, uid int) error {
+func chmodTree(r *os.Root, path string, wantDev uint64, uid int, absBase string, mounts map[string]bool) error {
 	return fs.WalkDir(r.FS(), path, func(p string, de fs.DirEntry, werr error) error {
 		if de == nil || !de.IsDir() {
 			return nil
+		}
+		absPath := absBase
+		if p != "." {
+			absPath = filepath.Join(absBase, filepath.FromSlash(p))
+		}
+		if mounts[absPath] {
+			return fs.SkipDir
 		}
 		info, ierr := de.Info()
 		if ierr != nil {
 			return nil
 		}
-		if sys, ok := info.Sys().(*syscall.Stat_t); ok && int(sys.Uid) == uid && info.Mode().Perm()&0o700 != 0o700 {
+		sys, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || uint64(sys.Dev) != wantDev {
+			return fs.SkipDir
+		}
+		if int(sys.Uid) == uid && info.Mode().Perm()&0o700 != 0o700 {
 			_ = r.Chmod(p, info.Mode().Perm()|0o700)
 			if werr != nil && p != path {
-				_ = chmodTree(r, p, uid)
+				_ = chmodTree(r, p, wantDev, uid, absBase, mounts)
 				return fs.SkipDir
 			}
 		}

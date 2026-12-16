@@ -2,6 +2,7 @@
 package tmpscan
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -60,6 +62,9 @@ type Options struct {
 	Now            func() time.Time
 	Agents         []string // process names; defaults to claude, openclaude, codex, opencode, pi and agy
 	TaskSlices     []string // cgroup slice names for aq tasks and teardowns
+	// AllProcesses inspects fds and maps of every same-UID process, not just
+	// selected agent/task trees and processes whose cwd is under Root.
+	AllProcesses bool
 }
 
 // Scan walks the temporary directory and checks which items processes use.
@@ -110,6 +115,10 @@ func scan(ctx context.Context, o Options, lstat func(string) (fs.FileInfo, error
 	}
 	claudeDir := fmt.Sprintf("claude-%d", o.UID)
 	aqPrefix := fmt.Sprintf("aq-%d-", o.UID)
+	mounts, err := MountPoints(o.ProcRoot, o.Root)
+	if err != nil {
+		return Report{}, err
+	}
 	var partialClaudeRoot *Item
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
@@ -128,7 +137,13 @@ func scan(ctx context.Context, o Options, lstat func(string) (fs.FileInfo, error
 			continue
 		}
 		if entry.Name() == claudeDir && info.IsDir() {
-			items, err := scanScratchpads(ctx, o, path, rootDev, lstat)
+			if mounts[path] {
+				item := newItem(path, info, Owner{Kind: "unknown"})
+				item.Partial = true
+				partialClaudeRoot = &item
+				continue
+			}
+			items, err := scanScratchpads(ctx, o, path, rootDev, mounts, lstat)
 			if err != nil {
 				if err := ctx.Err(); err != nil {
 					return Report{}, err
@@ -148,7 +163,7 @@ func scan(ctx context.Context, o Options, lstat func(string) (fs.FileInfo, error
 		if strings.HasPrefix(entry.Name(), aqPrefix) {
 			owner.Kind = "aq_task"
 		}
-		item, err := walkItem(ctx, o, path, info, owner)
+		item, err := walkItem(ctx, o, path, info, owner, mounts)
 		if err != nil {
 			return Report{}, err
 		}
@@ -184,7 +199,7 @@ func scan(ctx context.Context, o Options, lstat func(string) (fs.FileInfo, error
 	return r, nil
 }
 
-func scanScratchpads(ctx context.Context, o Options, claudeDir string, dev uint64, lstat func(string) (fs.FileInfo, error)) ([]Item, error) {
+func scanScratchpads(ctx context.Context, o Options, claudeDir string, dev uint64, mounts map[string]bool, lstat func(string) (fs.FileInfo, error)) ([]Item, error) {
 	projects, err := os.ReadDir(claudeDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -212,6 +227,14 @@ func scanScratchpads(ctx context.Context, o Options, claudeDir string, dev uint6
 		if !info.IsDir() || uint64(projectStat.Dev) != dev {
 			continue
 		}
+		if mounts[path] {
+			if int(projectStat.Uid) == o.UID {
+				item := newItem(path, info, Owner{Kind: "claude_project", Project: project.Name()})
+				item.Partial = true
+				items = append(items, item)
+			}
+			continue
+		}
 		sessions, err := os.ReadDir(path)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -235,7 +258,7 @@ func scanScratchpads(ctx context.Context, o Options, claudeDir string, dev uint6
 				continue
 			}
 			owner := Owner{Kind: "claude_project", Project: project.Name(), Session: session.Name()}
-			item, err := walkItem(ctx, o, sessionPath, sessionInfo, owner)
+			item, err := walkItem(ctx, o, sessionPath, sessionInfo, owner, mounts)
 			if err != nil {
 				return nil, err
 			}
@@ -273,9 +296,13 @@ func newItem(path string, root fs.FileInfo, owner Owner) Item {
 	return item
 }
 
-func walkItem(ctx context.Context, o Options, path string, root fs.FileInfo, owner Owner) (Item, error) {
+func walkItem(ctx context.Context, o Options, path string, root fs.FileInfo, owner Owner, mounts map[string]bool) (Item, error) {
 	deadline := time.Now().Add(o.ItemBudget)
 	item := newItem(path, root, owner)
+	if mounts[path] {
+		item.Partial = true
+		return item, ctx.Err()
+	}
 	if !root.IsDir() {
 		return item, ctx.Err()
 	}
@@ -302,7 +329,11 @@ func walkItem(ctx context.Context, o Options, path string, root fs.FileInfo, own
 			return nil
 		}
 		st := info.Sys().(*syscall.Stat_t)
-		if uint64(st.Dev) != item.Dev {
+		if uint64(st.Dev) != item.Dev || mounts[name] {
+			// A nested mount (different device or same-device bind mount) cannot
+			// be walked or safely deleted; mark the containing item partial so it
+			// is classified in_use and protected from cleanup.
+			item.Partial = true
 			if entry.IsDir() {
 				return fs.SkipDir
 			}
@@ -323,6 +354,66 @@ func walkItem(ctx context.Context, o Options, path string, root fs.FileInfo, own
 	item.budgetExceeded = !time.Now().Before(deadline)
 	item.Partial = item.Partial || item.budgetExceeded
 	return item, err
+}
+
+// MountPoints reads <procRoot>/self/mountinfo and returns the set of cleaned
+// mount points strictly inside root (including same-device bind mounts).
+// It fails closed on read/parse errors; a missing mountinfo file is accepted
+// only for synthetic non-/proc test fixtures.
+func MountPoints(procRoot, root string) (map[string]bool, error) {
+	if procRoot == "" {
+		procRoot = "/proc"
+	}
+	root = filepath.Clean(root)
+	rootPrefix := strings.TrimSuffix(root, string(filepath.Separator)) + string(filepath.Separator)
+	f, err := os.Open(filepath.Join(procRoot, "self", "mountinfo"))
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) && filepath.Clean(procRoot) != "/proc" {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("read mountinfo: %w", err)
+	}
+	defer f.Close()
+
+	var mounts map[string]bool
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for sc.Scan() {
+		fields := strings.Fields(sc.Text())
+		if len(fields) < 5 {
+			continue
+		}
+		mp := filepath.Clean(unescapeMountPath(fields[4]))
+		if strings.HasPrefix(mp, rootPrefix) {
+			if mounts == nil {
+				mounts = make(map[string]bool)
+			}
+			mounts[mp] = true
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return nil, fmt.Errorf("scan mountinfo: %w", err)
+	}
+	return mounts, nil
+}
+
+func unescapeMountPath(s string) string {
+	if !strings.ContainsRune(s, '\\') {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+3 < len(s) {
+			if v, err := strconv.ParseUint(s[i+1:i+4], 8, 8); err == nil {
+				b.WriteByte(byte(v))
+				i += 3
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }
 
 func rootKind(path string, dev uint64) Kind {
