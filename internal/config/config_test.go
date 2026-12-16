@@ -365,6 +365,76 @@ func TestExampleConfigMatchesDefault(t *testing.T) {
 	}
 }
 
+func TestWorktreesConfigDefaults(t *testing.T) {
+	want := WorktreesConfig{StaleAfter: 7 * 24 * time.Hour}
+	for _, body := range []string{"", "[worktrees]\nscan_roots = []\nstale_after = \"7d\"\ndelete_merged_branches = false\n"} {
+		path := filepath.Join(t.TempDir(), "config.toml")
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(cfg.Worktrees, want) {
+			t.Fatalf("worktrees defaults = %+v, want %+v", cfg.Worktrees, want)
+		}
+	}
+}
+
+func TestLoadWorktreesConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	body := `[worktrees]
+scan_roots = ["/src/projects", " ~ ", "~/my repos"]
+stale_after = "3d"
+delete_merged_branches = true
+`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Validate(64*gib, 20); err != nil {
+		t.Fatal(err)
+	}
+	want := WorktreesConfig{
+		ScanRoots:            []string{"/src/projects", "~", "~/my repos"},
+		StaleAfter:           3 * 24 * time.Hour,
+		DeleteMergedBranches: true,
+	}
+	if !reflect.DeepEqual(cfg.Worktrees, want) {
+		t.Fatalf("worktrees config = %+v, want %+v", cfg.Worktrees, want)
+	}
+}
+
+func TestValidateWorktreesConfig(t *testing.T) {
+	for _, tc := range []struct{ name, setting, key string }{
+		{"zero duration", `stale_after = "0s"`, "worktrees.stale_after"},
+		{"negative duration", `stale_after = "-1h"`, "worktrees.stale_after"},
+		{"invalid duration", `stale_after = "tomorrow"`, "worktrees.stale_after"},
+		{"relative root", `scan_roots = ["projects"]`, "worktrees.scan_roots"},
+		{"other user's home", `scan_roots = ["~other"]`, "worktrees.scan_roots"},
+		{"empty root", `scan_roots = [""]`, "worktrees.scan_roots"},
+		{"whitespace root", `scan_roots = ["/valid", "  "]`, "worktrees.scan_roots"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.toml")
+			if err := os.WriteFile(path, []byte("[worktrees]\n"+tc.setting+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load(path)
+			if err == nil {
+				err = cfg.Validate(64*gib, 20)
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.key) {
+				t.Fatalf("error = %v, want %s", err, tc.key)
+			}
+		})
+	}
+}
+
 func TestDefaultPlan4Sections(t *testing.T) {
 	c := Default()
 	if c.Profiles != (ProfilesConfig{10, 90, 90, 1.2}) || !c.Scheduler.Backfill || c.Retention != (RetentionConfig{168 * time.Hour, 5 * gib, 2160 * time.Hour, 720 * time.Hour, 48 * time.Hour}) || c.Stats.SampleInterval != 30*time.Second || !reflect.DeepEqual(c.Stats.AgentProcesses, []string{"claude", "openclaude", "codex", "opencode", "pi", "agy"}) {

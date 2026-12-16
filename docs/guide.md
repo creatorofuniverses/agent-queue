@@ -11,7 +11,7 @@ that needs no project dependencies.
 | Run a command and get the result | [Running tasks](#running-tasks) · [Waiting and exit codes](#watching-and-waiting) · [Cancellation](#cancellation) · [Help](#help-and-output) |
 | Choose limits | [Profiles and estimates](#profiles-and-estimates) · [Docker reservations](#reservations) |
 | Connect an agent | [Clients](../README.md#using-aq-with-coding-agents) · [Notifications](#notifications) · [Pi](#pi) · [MCP](#mcp) · [Hook](#hook) |
-| Inspect resource use | [Temporary files and sessions](#temporary-files-and-session-alerts) · [Disk writes](#disk-writes) · [Dashboard](#dashboard-snapshot) · [Retention](#retention) |
+| Inspect resource use | [Temporary files and sessions](#temporary-files-and-session-alerts) · [Git worktrees](#git-worktrees) · [Disk writes](#disk-writes) · [Dashboard](#dashboard-snapshot) · [Retention](#retention) |
 | Diagnose a problem | [Diagnostics](#diagnostics-aq-doctor) · [OOM and other failures](#oom-and-other-failures) · [Recovery](#recovery) |
 | Explore the design | [Limitations](#limitations-of-the-current-version) · [Development](#development) · [Further reading](#further-reading) · [License](#license) |
 
@@ -618,6 +618,120 @@ alert_window = "10m"   # at least 5 x stats.sample_interval
 Without `alert_window` the window is 10 minutes, or five sample intervals when
 `stats.sample_interval` is longer than 2 minutes. With the alarm off the window
 is not checked.
+
+## Git worktrees
+
+`aq worktrees` (short form `aq wt`) lists linked Git worktrees. By default aq
+looks for repositories in task and reservation history, live agent sessions,
+known agent worktree directories, and any extra scan roots you configure. Git's
+registry supplies the linked paths, even when the worktrees live outside those
+directories. Use `--repo PATH` to scan one repository.
+
+```sh
+aq wt
+aq wt --repo ~/projects/example --state stale --size
+aq wt --rescan
+```
+
+Plain output shows up to 30 entries unless you pass `--all`. `--json` returns
+all matching rows. Disk usage is opt-in with `--size`, which can take longer on
+large trees. The default report is cached for up to a minute. `--rescan`
+bypasses the cache and joins a scan only if one is already running. A scan that
+runs out of time can return an incomplete report. Bulk cleanup requires a
+complete scan.
+
+Each linked worktree gets the first applicable state in this table.
+
+| State | Meaning |
+|---|---|
+| `in_use` | A process, active aq task or reservation, or running Docker bind mount uses it. |
+| `unknown` | A required check could not be completed, or cleanup inspection found a nested Git repository, populated submodule or mount point. |
+| `locked` | Git marks it locked, even if its directory is missing. |
+| `prunable` | Git marks it prunable, the unlocked directory is confirmed missing, and its remaining Git metadata passed the safety checks. |
+| `dirty` | It has uncommitted or untracked changes, index entries marked `assume-unchanged` or `skip-worktree`, a Git operation in progress, or a stash associated with its branch or HEAD. |
+| `unpushed` | Its branch has no initial commit, its HEAD is neither merged into a designated integration ref nor on a remote-tracking branch, or its detached HEAD is unreachable from local and remote-tracking branches. |
+| `recent` | It is clean, its commits are reachable as required, and the estimated inactivity is below the threshold or unavailable. |
+| `stale` | It is clean, its commits are reachable as required, and it has reached the inactivity threshold. |
+
+`LastActive` (`last_active` in JSON) is an estimate based on the directory,
+Git index and HEAD modification times and the current commit's committer date.
+Editing an existing file in a subdirectory without staging it may leave
+these times unchanged. Merge checks use commit ancestry and locally known refs.
+The integration refs are the target of `origin/HEAD`, `origin/main`,
+`origin/master`, and local `main` and `master`, excluding the checked-out
+branch's own local ref. A squash merge alone does not establish that the
+original commits are reachable.
+
+### Preview and remove worktrees
+
+```sh
+aq wt clean --stale --dry-run
+aq wt clean --prunable --repo ~/projects/example --dry-run
+aq wt clean --dry-run --delete-branch=false /path/to/linked-worktree
+aq wt clean --delete-branch=false /path/to/linked-worktree
+```
+
+`aq wt clean` requires a path, `--stale`, or `--prunable`. Choose a path to
+remove a `recent`, `stale` or `prunable` worktree. Bulk selectors only pick
+their matching state. `--force` can include a named `dirty`, `unpushed` or
+`locked` worktree. The main checkout and any `in_use` or `unknown` worktree
+are always protected. For missing paths outside a complete scan, pass
+`--repo PATH` to identify the owning repository.
+
+**Removing a worktree deletes its entire directory, including Git-ignored
+files** such as `.env`, local databases and build caches. Every cleanup
+preview includes that notice and marks targets selected for branch deletion.
+Use `--dry-run` to review the plan. A live run asks for confirmation unless
+you pass `--yes`. With `--json`, supply either `--dry-run` or `--yes`.
+aq checks each target again immediately before removal and skips it if the
+checks or plan identity no longer match. A partially failed removal is
+reported separately and produces a nonzero exit status.
+Git opens the path by name after the final check, leaving a short window in
+which another process with the same UID can replace it.
+[Security policy](../SECURITY.md#trust-model)
+
+Local branches are kept by default. When enabled with `--delete-branch`
+or configuration, aq only deletes a local branch after successful worktree
+removal and renewed checks that the branch still points to the planned commit,
+is merged into a designated integration ref, and is checked out nowhere else.
+Integration branches themselves are protected. Pass `--delete-branch=false`
+to keep branches regardless of the configured default.
+
+### Worktree configuration
+
+```toml
+[worktrees]
+scan_roots = []
+stale_after = "7d"
+delete_merged_branches = false
+```
+
+`scan_roots` adds directories to search to depth two. Use absolute paths,
+`~` or paths starting with `~/`. `stale_after` must be a positive duration.
+`delete_merged_branches` sets the default for `aq wt clean`. Cleanup is manual.
+Existing configs without `[worktrees]` use these defaults. Remove the section
+before downgrading to a binary that predates it, because older binaries reject
+unknown keys.
+
+### Recommended rules for coding agents
+
+Copy this into your repository's `AGENTS.md` or `CLAUDE.md`.
+
+```markdown
+## Worktree hygiene
+
+- You may remove a temporary Git worktree you created for the task without asking.
+  Once authorized work is preserved and all dependent aq tasks and reservations
+  have finished, move your shell outside the worktree and run
+  `git worktree remove <path>` or `aq wt clean --delete-branch=false <path>`.
+  Always pass `--delete-branch=false` to aq cleanup unless the user explicitly
+  authorized branch deletion.
+- Do not commit, push, or merge unasked just to make a worktree cleanable.
+- Ask the user before removing a worktree you did not create, executing bulk
+  cleanup (`--stale`, `--prunable`), using `--force`, or enabling
+  `--delete-branch`. Inspect with `aq wt` or show the plan with
+  `aq wt clean --stale --dry-run` before asking.
+```
 
 ## Retention
 

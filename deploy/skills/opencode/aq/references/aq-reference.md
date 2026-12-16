@@ -111,3 +111,24 @@ env, cwd, session IDs or delivery error text are exported. Logs of terminal
 items expire after 7d or oldest first above 5G; active logs are preserved.
 A pruned item has logs_pruned=true; logs exits 1 and result reports removal.
 History lasts 90d, host samples 30d (10-minute rows after 2d).
+
+## Worktree hygiene
+
+Use `aq wt` (alias `aq worktrees`) to inspect linked Git worktrees. Show the
+cleanup plan with `aq wt clean --stale --dry-run` before asking for approval.
+
+- **Own disposable worktrees only.** Remove a temporary worktree you created
+  with `git worktree remove <path>` or `aq wt clean --delete-branch=false <path>`
+  once authorized work is preserved, all dependent `aq` tasks and reservations
+  have finished, and your shell is outside the worktree. Always pass
+  `--delete-branch=false` to `aq wt clean` unless the user explicitly authorized
+  branch deletion.
+- **Never publish solely to clean up.** Do not commit, push, or merge unasked
+  just to make a worktree cleanable.
+- **Require user approval.** Ask before removing a worktree you did not create,
+  executing bulk cleanup (`--stale`, `--prunable`), using `--force`, or enabling
+  `--delete-branch`.
+
+Inventory sizes are opt-in (`aq wt --size`). Use `aq wt --rescan` to refresh
+after Git changes. Cleanup re-checks each target before removal, and removing
+a worktree also deletes its Git-ignored files.

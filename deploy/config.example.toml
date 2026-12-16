@@ -180,6 +180,16 @@ min_orphans = "2G"
 # in_use or live entries.
 force_git = false
 
+[worktrees]
+# Optional directories to scan (depth 2) for Git repositories in addition to
+# repos seen in aq history, active sessions, and agent worktree directories.
+scan_roots = []
+# Minimum inactivity before a clean, pushed/merged worktree is considered stale.
+stale_after = "7d"
+# When removing a worktree, also delete its local branch if verified merged into
+# a designated integration branch (`git branch -d`, never `-D`). Off by default.
+delete_merged_branches = false
+
 [sessions]
 # How long an agent session with known idle time must be idle to count.
 idle_after = "12h"

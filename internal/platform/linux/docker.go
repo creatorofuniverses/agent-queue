@@ -22,6 +22,11 @@ import (
 	"github.com/creatorofuniverses/agent-queue/internal/platform"
 )
 
+const (
+	defaultDockerSocket  = "/var/run/docker.sock"
+	dockerRequestTimeout = 2 * time.Second
+)
+
 // DockerMeterConfig configures the compose-project meter.
 type DockerMeterConfig struct {
 	Socket         string        // default /var/run/docker.sock
@@ -39,7 +44,7 @@ type standSample struct {
 }
 
 // DockerMeter measures compose projects through the Docker Engine API and cgroupfs.
-// Usage only reads the cache; all I/O happens in Run.
+// Usage only reads the cache maintained by Run.
 type DockerMeter struct {
 	cfg    DockerMeterConfig
 	client *http.Client
@@ -54,7 +59,7 @@ type DockerMeter struct {
 
 func NewDockerMeter(cfg DockerMeterConfig) *DockerMeter {
 	if cfg.Socket == "" {
-		cfg.Socket = "/var/run/docker.sock"
+		cfg.Socket = defaultDockerSocket
 	}
 	if cfg.CgroupRoot == "" {
 		cfg.CgroupRoot = "/sys/fs/cgroup"
@@ -66,26 +71,29 @@ func NewDockerMeter(cfg DockerMeterConfig) *DockerMeter {
 		cfg.Stale = 30 * time.Second
 	}
 	if cfg.RequestTimeout <= 0 {
-		cfg.RequestTimeout = 2 * time.Second
+		cfg.RequestTimeout = dockerRequestTimeout
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	sock := cfg.Socket
 	return &DockerMeter{
-		cfg: cfg,
-		client: &http.Client{
-			Timeout: cfg.RequestTimeout,
-			Transport: &http.Transport{
-				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-					var d net.Dialer
-					return d.DialContext(ctx, "unix", sock)
-				},
-				DisableKeepAlives: true,
-			},
-		},
+		cfg:     cfg,
+		client:  newDockerClient(cfg.Socket, cfg.RequestTimeout),
 		samples: map[string]standSample{},
 		added:   make(chan struct{}, 1),
+	}
+}
+
+func newDockerClient(socket string, timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(ctx, "unix", socket)
+			},
+			DisableKeepAlives: true,
+		},
 	}
 }
 
@@ -267,6 +275,82 @@ func statValue(path, key string) (uint64, error) {
 }
 
 var _ platform.StandMeter = (*DockerMeter)(nil)
+
+// RunningBindMounts lists host paths bind-mounted into running containers.
+// A missing Docker socket is treated as an empty listing.
+func RunningBindMounts(ctx context.Context, socket string) ([]platform.BindMount, error) {
+	if socket == "" {
+		socket = defaultDockerSocket
+	}
+	return runningBindMounts(ctx, socket, newDockerClient(socket, dockerRequestTimeout))
+}
+
+// RunningBindMounts lists bind mounts through the meter's Docker connection.
+func (m *DockerMeter) RunningBindMounts(ctx context.Context) ([]platform.BindMount, error) {
+	return runningBindMounts(ctx, m.cfg.Socket, m.client)
+}
+
+func runningBindMounts(ctx context.Context, socket string, client *http.Client) ([]platform.BindMount, error) {
+	if _, err := os.Stat(socket); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, dockerRequestTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker/containers/json?all=0", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("docker api: %s", resp.Status)
+	}
+	var list []struct {
+		ID     string `json:"Id"`
+		Names  []string
+		Mounts *[]struct {
+			Type, Source string
+		}
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+		return nil, fmt.Errorf("decode docker container list: %w", err)
+	}
+	if list == nil {
+		return nil, fmt.Errorf("docker api: expected a container list")
+	}
+	var mounts []platform.BindMount
+	for _, c := range list {
+		name := c.ID
+		if len(c.Names) > 0 && c.Names[0] != "" {
+			name = strings.TrimPrefix(c.Names[0], "/")
+		}
+		if c.Mounts == nil {
+			return nil, fmt.Errorf("docker api: container %q omitted mounts", name)
+		}
+		for _, mount := range *c.Mounts {
+			if mount.Type == "" {
+				return nil, fmt.Errorf("docker api: container %q has mount with empty type", name)
+			}
+			if mount.Type == "bind" {
+				if mount.Source == "" || !filepath.IsAbs(mount.Source) {
+					return nil, fmt.Errorf("docker api: container %q has invalid bind source %q", name, mount.Source)
+				}
+				source := mount.Source
+				if !slices.Contains(strings.Split(source, "/"), "..") {
+					source = filepath.Clean(source)
+				}
+				mounts = append(mounts, platform.BindMount{Container: name, Source: source})
+			}
+		}
+	}
+	return mounts, nil
+}
 
 // Sources maps every running container's id to its level-1 disk source key:
 // "docker:<compose project>", or "docker:<name>" for a container outside compose.

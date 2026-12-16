@@ -103,6 +103,12 @@ type StandMeter interface {
 	Run(ctx context.Context) // refresh loop until ctx ends
 }
 
+// BindMount records a host path bind-mounted into a running container.
+type BindMount struct {
+	Container string
+	Source    string
+}
+
 // MemorySnapshot is who held the host's memory at one moment, recorded when
 // the host guard's ceiling makes the kernel OOM in the aq slice so the cause can be named later.
 type MemorySnapshot struct {

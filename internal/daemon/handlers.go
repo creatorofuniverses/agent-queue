@@ -20,6 +20,7 @@ import (
 	"github.com/creatorofuniverses/agent-queue/internal/scheduler"
 	"github.com/creatorofuniverses/agent-queue/internal/store"
 	"github.com/creatorofuniverses/agent-queue/internal/tmpclean"
+	"github.com/creatorofuniverses/agent-queue/internal/worktree"
 )
 
 // SubmitArgs is the submit request. Sizes are bytes.
@@ -146,7 +147,7 @@ func mapErr(err error) error {
 		return &protocol.Error{Code: protocol.CodeIdempotencyConflict, Message: err.Error()}
 	case errors.Is(err, scheduler.ErrRejected):
 		return &protocol.Error{Code: protocol.CodeRejected, Message: err.Error()}
-	case errors.Is(err, scheduler.ErrBadRequest), errors.Is(err, tmpclean.ErrBadRequest):
+	case errors.Is(err, scheduler.ErrBadRequest), errors.Is(err, tmpclean.ErrBadRequest), errors.Is(err, worktree.ErrBadRequest):
 		return badRequest("%s", err)
 	case errors.Is(err, scheduler.ErrBadState):
 		return &protocol.Error{Code: protocol.CodeBadState, Message: err.Error()}
@@ -201,6 +202,24 @@ func (d *server) dispatch(ctx context.Context, op string, args json.RawMessage, 
 			return nil, err
 		}
 		return d.tmpClean(ctx, a)
+	case "worktrees":
+		var a worktreesRequest
+		if err := decode(args, &a); err != nil {
+			return nil, err
+		}
+		return d.worktreesReport(ctx, a)
+	case "worktrees_clean_plan":
+		var a worktree.PlanRequest
+		if err := decode(args, &a); err != nil {
+			return nil, err
+		}
+		return d.worktreesCleanPlan(ctx, a)
+	case "worktrees_clean":
+		var a worktree.ExecuteRequest
+		if err := decode(args, &a); err != nil {
+			return nil, err
+		}
+		return d.worktreesClean(ctx, a)
 	case "estimate":
 		return d.estimate(ctx, args)
 	case "profile_show":

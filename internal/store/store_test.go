@@ -463,3 +463,52 @@ func TestListActiveExcludesNewTerminal(t *testing.T) {
 		t.Fatalf("active set wrong: %v", in)
 	}
 }
+
+func TestProjectPaths(t *testing.T) {
+	s := openTemp(t)
+	ctx := context.Background()
+	base := time.Now().UTC()
+	for _, tc := range []struct {
+		kind         model.Kind
+		state        model.State
+		project, cwd string
+	}{
+		{model.KindTask, model.StateQueued, "/queued", "/shared"},
+		{model.KindTask, model.StateRunning, "/shared", "/running/subdir"},
+		{model.KindReservation, model.StateGranted, "/held", ""},
+		{model.KindReservation, model.StateTeardownFailed, "/teardown", "/teardown/subdir"},
+		{model.KindTask, model.StateSucceeded, "/completed", "/completed/subdir"},
+		{model.KindTask, model.StateRecovering, "", "/recovering"},
+		{model.KindTask, model.StateQueued, "", ""},
+	} {
+		it := newItem(model.PriorityNormal, base)
+		it.Kind, it.State, it.Project, it.Cwd = tc.kind, tc.state, tc.project, tc.cwd
+		if _, _, err := s.InsertItem(ctx, it); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		query func(context.Context) ([]string, error)
+		want  []string
+	}{
+		{
+			"known", s.KnownProjectPaths,
+			[]string{"/completed", "/completed/subdir", "/held", "/queued", "/recovering", "/running/subdir", "/shared", "/teardown", "/teardown/subdir"},
+		},
+		{
+			"active", s.ActiveProjectPaths,
+			[]string{"/held", "/queued", "/recovering", "/running/subdir", "/shared", "/teardown", "/teardown/subdir"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := tc.query(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("paths = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

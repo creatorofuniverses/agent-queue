@@ -162,10 +162,8 @@ func (d *server) tmpClean(ctx context.Context, req tmpclean.ExecuteRequest) (tmp
 	defer d.cleanMu.unlock()
 
 	res, err := tmpclean.Execute(ctx, d.tmpOpts, req)
-	if err != nil {
-		return tmpclean.Result{}, err
-	}
 	if len(res.Removed) > 0 {
+		d.wtCache.invalidate()
 		// Refresh the cached inventory so aq tmp, aq top and dashboard.json reflect freed space right away.
 		if report, serr := tmpscan.Scan(ctx, d.tmpOpts); serr == nil {
 			d.storeTmpReport(report)
@@ -176,7 +174,7 @@ func (d *server) tmpClean(ctx context.Context, req tmpclean.ExecuteRequest) (tmp
 			d.invalidateTmpReport(time.Now())
 		}
 	}
-	return res, nil
+	return res, err
 }
 
 type autoCleanOutcome struct {
@@ -223,6 +221,7 @@ func (d *server) autoCleanTmp(ctx context.Context, report tmpscan.Report, trigge
 	if len(res.Removed) == 0 {
 		return autoCleanOutcome{}
 	}
+	d.wtCache.invalidate()
 	slog.Info("tmp auto-clean",
 		"trigger", trigger,
 		"removed", len(res.Removed),

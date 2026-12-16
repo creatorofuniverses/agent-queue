@@ -30,10 +30,15 @@ All notable changes to `aq` are documented in this file.
   (`[tmp.auto_clean]`) with dual size + 5-field cron triggers, `force_git`
   config flag, all-same-UID-process fd verification, and mount-boundary
   protection.
+- On-demand Git worktree inventory (`aq worktrees`, alias `aq wt`) with
+  optional disk-size measurement and manual cleanup (`aq wt clean`) with a
+  preview and per-target rechecks. Branches are kept by default. See the
+  [worktrees guide](docs/guide.md#git-worktrees) for configuration and cleanup
+  rules.
 
 ### Coding Agent Integrations
 - Bundled skills for Claude Code / OpenClaude, Codex, OpenCode, Pi (plus
-  session extension), and Antigravity (`agy`).
+  session extension), and Antigravity (`agy`), with worktree hygiene guidance.
 - Push and client-wait completion delivery adapters, including Codex and T3 Code
   (`t3`), plus operator webhooks (`aq` JSON and `gong` formats) and opt-in
   PreToolUse reminder hooks.

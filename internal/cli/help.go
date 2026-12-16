@@ -19,11 +19,30 @@ var helpGroups = []struct {
 }{
 	{"Tasks", []string{"submit", "wait", "status", "result", "logs", "cancel", "list"}},
 	{"Reservations (docker stands and other long-lived memory)", []string{"reserve", "extend", "release", "teardown"}},
-	{"Planning and insight", []string{"top", "tmp", "dashboard", "estimate", "profile", "stats"}},
+	{"Planning and insight", []string{"top", "tmp", "worktrees", "dashboard", "estimate", "profile", "stats"}},
 	{"Setup and integration", []string{"doctor", "daemon", "ack", "hook", "mcp", "version", "help"}},
 }
 
+var worktreesHelp = cmdHelp{
+	"aq worktrees [--repo PATH] [--state STATE] [--size] [--rescan] [--all] [--json]",
+	"inspect linked Git worktrees (alias: wt)",
+	"Shows 30 worktrees ordered by state and oldest activity. --all shows every entry.\n--json returns the full report. --size measures disk usage and --rescan requests a fresh scan.\nRun 'aq help worktrees clean' for cleanup options.",
+	[]string{"aq wt", "aq wt --repo ~/projects/example", "aq worktrees --state stale --size"},
+}
+
+var worktreesCleanHelp = cmdHelp{
+	"aq worktrees clean [PATH...] [--stale] [--prunable] [--repo PATH] [--delete-branch] [--force] [--dry-run] [--yes] [--all] [--json]",
+	"remove selected linked Git worktrees",
+	"Select worktrees by path, --stale or --prunable. --force can include explicitly named dirty,\nunpushed or locked worktrees. The daemon checks each target again before removal.\nRemoving a worktree also deletes Git-ignored files inside it, such as .env and build caches.\n--delete-branch enables deletion of eligible merged branches. --delete-branch=false keeps\nbranches. With the flag omitted, [worktrees] delete_merged_branches sets the policy.\nUse --dry-run to preview or --yes to skip confirmation. --json requires one of those flags.\nA partial removal is reported separately and causes a nonzero exit status.",
+	[]string{"aq wt clean --stale --dry-run", "aq wt clean --prunable --repo ~/projects/example --dry-run", "aq wt clean ./old-worktree --delete-branch=false"},
+}
+
 var helps = map[string]cmdHelp{
+	"worktrees":       worktreesHelp,
+	"wt":              worktreesHelp,
+	"worktrees clean": worktreesCleanHelp,
+	"wt clean":        worktreesCleanHelp,
+
 	"submit": {"aq submit [flags] -- COMMAND [ARGS...]", "queue a command with a memory and CPU budget",
 		"The command waits in the queue until its memory fits, then runs in its own systemd unit with that\nlimit. Prints the task ID; when it cannot start at once, stderr says why it waits\n(queued: position N, blocked by …), and warns when the command starts more workers than --cpus\n(pytest -n, make -j): --cpus is a CPUQuota, size workers with \"$AQ_CPUS\".\nWith --name the memory can come from the history of earlier runs\n(the profile <repo root>:<name>); otherwise --memory is required. Name the workload, not the run:\nkeep the name the same across releases (no version, date or commit in it) so the history adds up;\na new name in a repo whose other names have history prints a hint listing them.\n$TMPDIR is a private dir on tmpfs: temp files count against --memory and go away with the task.",
 		[]string{"aq submit --memory 4G --timeout 30m --name tests -- pytest -n 8", "aq submit --name tests --timeout 30m -- pytest -n 8   # memory from history", "aq submit --within RES_ID --memory 2G --timeout 10m -- make e2e"}},

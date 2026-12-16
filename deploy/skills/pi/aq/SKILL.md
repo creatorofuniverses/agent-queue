@@ -1,6 +1,6 @@
 ---
 name: aq
-description: Use before running heavy work such as full test suites, builds, and Docker stands. Size the workload, submit it to the host queue, and wait for its result.
+description: Use before running heavy work such as full test suites, builds, and Docker stands. Size the workload, submit it to the host queue, and wait for its result. Also use for Git worktree inventory and cleanup.
 ---
 
 # Run heavy work through aq
@@ -51,3 +51,20 @@ aq runtime directory as Pi.
 
 Run `aq help CMD` for flags and examples. The CLI exits with code 69 when the daemon
 is unavailable. Report that rather than starting heavy work outside the queue.
+
+## Worktree hygiene
+
+Use `aq wt` (alias `aq worktrees`) to inspect linked Git worktrees. Show the
+cleanup plan with `aq wt clean --stale --dry-run` before asking for approval.
+
+- **Own disposable worktrees only.** Remove a temporary worktree you created
+  with `git worktree remove <path>` or `aq wt clean --delete-branch=false <path>`
+  once authorized work is preserved, all dependent `aq` tasks and reservations
+  have finished, and your shell is outside the worktree. Always pass
+  `--delete-branch=false` to `aq wt clean` unless the user explicitly authorized
+  branch deletion.
+- **Never publish solely to clean up.** Do not commit, push, or merge unasked
+  just to make a worktree cleanable.
+- **Require user approval.** Ask before removing a worktree you did not create,
+  executing bulk cleanup (`--stale`, `--prunable`), using `--force`, or enabling
+  `--delete-branch`.

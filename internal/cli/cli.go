@@ -57,6 +57,8 @@ func init() {
 		"estimate":  cmdEstimate,
 		"top":       cmdTop,
 		"tmp":       cmdTmp,
+		"worktrees": cmdWorktrees,
+		"wt":        cmdWorktrees,
 		"dashboard": cmdDashboard,
 		"daemon":    cmdDaemon,
 		"submit":    cmdSubmit,
@@ -106,9 +108,9 @@ func mainWithInput(args []string, env func(string) string, stdin io.Reader, stdo
 	}
 	rest := args[1:]
 	if args[0] == "help" && len(rest) > 0 {
-		if len(rest) == 2 && rest[0] == "tmp" && rest[1] == "clean" {
-			args, rest = []string{"tmp"}, []string{"clean", "--help"}
-			cmd = commands["tmp"]
+		if len(rest) == 2 && rest[1] == "clean" && (rest[0] == "tmp" || rest[0] == "worktrees" || rest[0] == "wt") {
+			args, rest = rest[:1], []string{"clean", "--help"}
+			cmd = commands[args[0]]
 			c.helpAsked = true
 		} else {
 			args, rest = rest, []string{"--help"}
@@ -183,7 +185,7 @@ func (c *cmdCtx) newFlagSet(name string) *flag.FlagSet {
 	return fs
 }
 
-// parseFlags parses args, allowing flags before and after positionals.
+// parseFlags parses args, allowing flags before and after positionals until "--".
 func parseFlags(fs *flag.FlagSet, args []string) ([]string, error) {
 	var pos []string
 	for {
@@ -197,9 +199,34 @@ func parseFlags(fs *flag.FlagSet, args []string) ([]string, error) {
 		if len(rest) == 0 {
 			return pos, nil
 		}
+		if wasTerminated(fs, args[:len(args)-len(rest)]) {
+			return append(pos, rest...), nil
+		}
 		pos = append(pos, rest[0])
 		args = rest[1:]
 	}
+}
+
+// wasTerminated reports whether fs.Parse stopped at a standalone "--"
+// terminator rather than consuming "--" as the value of a preceding flag.
+func wasTerminated(fs *flag.FlagSet, parsed []string) bool {
+	type boolFlag interface{ IsBoolFlag() bool }
+	for i := 0; i < len(parsed); i++ {
+		arg := parsed[i]
+		if arg == "--" {
+			return i == len(parsed)-1
+		}
+		name := strings.TrimPrefix(strings.TrimPrefix(arg, "-"), "-")
+		if strings.ContainsRune(name, '=') {
+			continue
+		}
+		if f := fs.Lookup(name); f != nil {
+			if bf, ok := f.Value.(boolFlag); !ok || !bf.IsBoolFlag() {
+				i++
+			}
+		}
+	}
+	return false
 }
 
 // parseID parses args that must hold exactly one positional ID.

@@ -26,6 +26,7 @@ import (
 	"github.com/creatorofuniverses/agent-queue/internal/scheduler"
 	"github.com/creatorofuniverses/agent-queue/internal/store"
 	"github.com/creatorofuniverses/agent-queue/internal/tmpscan"
+	"github.com/creatorofuniverses/agent-queue/internal/worktree"
 )
 
 // Version is reported by ping and aq version; release builds set it from git
@@ -120,6 +121,7 @@ func Run(ctx context.Context, paths config.Paths, cfg config.Config, exec platfo
 	home, _ := os.UserHomeDir()
 	d := &server{
 		host: host, opts: opts, sched: sched, st: st, paths: paths, tmp: tmp, router: router, outbox: outbox, cfg: cfg, initialUsageDone: initialUsageDone,
+		home:          home,
 		lastDisk:      &atomic.Pointer[DiskRate]{},
 		sessionReader: agentsess.NewReader(home, paths.RuntimeDir),
 		lastSessions:  &atomic.Pointer[[]agentsess.Session]{},
@@ -137,6 +139,22 @@ func Run(ctx context.Context, paths config.Paths, cfg config.Config, exec platfo
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	d.wtCtx = runCtx
+	if mounts, ok := meter.(interface {
+		RunningBindMounts(context.Context) ([]platform.BindMount, error)
+	}); ok {
+		d.wtDockerMounts = func(ctx context.Context) ([]worktree.DockerMount, error) {
+			binds, err := mounts.RunningBindMounts(ctx)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]worktree.DockerMount, 0, len(binds))
+			for _, bind := range binds {
+				out = append(out, worktree.DockerMount(bind))
+			}
+			return out, nil
+		}
+	}
 	const tmpRoot = "/tmp"
 	emit := operatorEmitter(st, router, outbox.Kick)
 	tmpOpts := tmpscan.Options{Root: tmpRoot, ProcRoot: "/proc", UID: os.Getuid(),
@@ -205,6 +223,7 @@ func Run(ctx context.Context, paths config.Paths, cfg config.Config, exec platfo
 	cancel()
 	<-schedDone
 	loops.Wait()
+	d.waitWorktreeShutdown(5 * time.Second)
 	if ctx.Err() != nil {
 		// A clean stop (systemctl restart, say): keep what lives only in memory.
 		stopRuntime(st, sched, started, time.Now().UTC())
@@ -233,6 +252,15 @@ type server struct {
 	alerts        *alertSet
 	rescan        func(context.Context) (tmpscan.Report, error)
 	recovering    atomic.Bool
+
+	home           string
+	wtCtx          context.Context
+	wtCache        worktreeCache
+	wtFlight       *worktreePass
+	wtWG           sync.WaitGroup
+	wtProcRoot     string
+	wtDockerMounts func(context.Context) ([]worktree.DockerMount, error)
+	wtScanFunc     func(context.Context, worktree.ScanOptions) (worktree.Report, error)
 
 	initialUsageDone <-chan struct{}
 }

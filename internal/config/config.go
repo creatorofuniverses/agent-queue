@@ -112,6 +112,12 @@ type TmpScanConfig struct {
 	AutoClean                 TmpAutoCleanConfig
 }
 
+type WorktreesConfig struct {
+	ScanRoots            []string
+	StaleAfter           time.Duration
+	DeleteMergedBranches bool
+}
+
 type SessionsConfig struct {
 	IdleAfter      time.Duration
 	AlertMemory    uint64 // bytes, 0 off
@@ -128,6 +134,7 @@ type Config struct {
 	Stats               StatsConfig
 	Disk                DiskConfig
 	TmpScan             TmpScanConfig
+	Worktrees           WorktreesConfig
 	Sessions            SessionsConfig
 	Host                HostAlertsConfig
 	Alerts              AlertsConfig
@@ -174,9 +181,10 @@ func Default() Config {
 				ForceGit:   false,
 			},
 		},
-		Sessions: SessionsConfig{12 * time.Hour, 6 * gib, 3},
-		Host:     HostAlertsConfig{75},
-		Alerts:   AlertsConfig{10 * time.Minute},
+		Worktrees: WorktreesConfig{StaleAfter: 7 * 24 * time.Hour},
+		Sessions:  SessionsConfig{12 * time.Hour, 6 * gib, 3},
+		Host:      HostAlertsConfig{75},
+		Alerts:    AlertsConfig{10 * time.Minute},
 		Agents: []AgentConfig{
 			{"codex", "CODEX_THREAD_ID", DeliveryPush, []string{"codex", "queue", "--thread", "{session}", "--message", "{text}"}},
 			{"claude", "CLAUDE_CODE_SESSION_ID", DeliveryClientWait, nil},
@@ -260,6 +268,11 @@ type rawConfig struct {
 			ForceGit   *bool   `toml:"force_git"`
 		} `toml:"auto_clean"`
 	} `toml:"tmp"`
+	Worktrees struct {
+		ScanRoots            []string `toml:"scan_roots"`
+		StaleAfter           *string  `toml:"stale_after"`
+		DeleteMergedBranches *bool    `toml:"delete_merged_branches"`
+	} `toml:"worktrees"`
 	Sessions struct {
 		IdleAfter      *string `toml:"idle_after"`
 		AlertMemory    *string `toml:"alert_memory"`
@@ -406,6 +419,13 @@ func Load(path string) (Config, error) {
 	alertSize("tmp.auto_clean.min_orphans", raw.TmpScan.AutoClean.MinOrphans, &c.TmpScan.AutoClean.MinOrphans)
 	if v := raw.TmpScan.AutoClean.ForceGit; v != nil {
 		c.TmpScan.AutoClean.ForceGit = *v
+	}
+	for _, root := range raw.Worktrees.ScanRoots {
+		c.Worktrees.ScanRoots = append(c.Worktrees.ScanRoots, strings.TrimSpace(root))
+	}
+	dur("worktrees.stale_after", raw.Worktrees.StaleAfter, &c.Worktrees.StaleAfter)
+	if v := raw.Worktrees.DeleteMergedBranches; v != nil {
+		c.Worktrees.DeleteMergedBranches = *v
 	}
 	dur("sessions.idle_after", raw.Sessions.IdleAfter, &c.Sessions.IdleAfter)
 	alertSize("sessions.alert_memory", raw.Sessions.AlertMemory, &c.Sessions.AlertMemory)
@@ -709,10 +729,18 @@ func (c Config) validatePlan4() error {
 		return fmt.Errorf("tmp.scan_interval must be positive")
 	case c.TmpScan.OrphanAfter <= 0:
 		return fmt.Errorf("tmp.orphan_after must be positive")
+	case c.Worktrees.StaleAfter <= 0:
+		return fmt.Errorf("worktrees.stale_after must be positive")
 	case c.Sessions.IdleAfter <= 0:
 		return fmt.Errorf("sessions.idle_after must be positive")
 	case c.Sessions.AlertIdleCount < 0:
 		return fmt.Errorf("sessions.alert_idle_count must be non-negative")
+	}
+	for _, root := range c.Worktrees.ScanRoots {
+		r := strings.TrimSpace(root)
+		if !filepath.IsAbs(r) && r != "~" && !strings.HasPrefix(r, "~/") {
+			return fmt.Errorf("worktrees.scan_roots entry %q must be an absolute path or start with ~/ (or be ~)", root)
+		}
 	}
 	if ac := c.TmpScan.AutoClean; ac.Cron != "" {
 		if _, err := cron.Parse(ac.Cron); err != nil {

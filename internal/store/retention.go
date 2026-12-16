@@ -3,8 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
-	"github.com/creatorofuniverses/agent-queue/internal/model"
 	"time"
+
+	"github.com/creatorofuniverses/agent-queue/internal/model"
 )
 
 type PruneCandidate struct {
@@ -59,6 +60,39 @@ func (s *Store) ActiveIDs(ctx context.Context) (map[model.ItemID]bool, error) {
 	}
 	return out, rows.Err()
 }
+
+// KnownProjectPaths returns distinct project and working-directory paths from item history.
+func (s *Store) KnownProjectPaths(ctx context.Context) ([]string, error) {
+	return s.projectPaths(ctx, `SELECT project, cwd FROM items`)
+}
+
+// ActiveProjectPaths returns paths from active items, including reservations
+// whose teardown failed and may still hold resources.
+func (s *Store) ActiveProjectPaths(ctx context.Context) ([]string, error) {
+	return s.projectPaths(ctx, `SELECT project, cwd FROM items WHERE state NOT IN `+terminalStates+` OR state = ?`, model.StateTeardownFailed)
+}
+
+func (s *Store) projectPaths(ctx context.Context, itemsQuery string, args ...any) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `WITH paths AS (`+itemsQuery+`)
+		SELECT project FROM paths WHERE project <> ''
+		UNION
+		SELECT cwd FROM paths WHERE cwd <> ''
+		ORDER BY 1`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var paths []string
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		paths = append(paths, path)
+	}
+	return paths, rows.Err()
+}
+
 func (s *Store) HasItem(ctx context.Context, id model.ItemID) (bool, error) {
 	var n int
 	e := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM items WHERE id=?`, string(id)).Scan(&n)

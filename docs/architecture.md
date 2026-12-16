@@ -436,6 +436,55 @@ Retention removes old logs and history while preserving active items, including
 reservations whose cleanup failed. Defaults and controls are in the
 [configuration example](../deploy/config.example.toml).
 
+## Git worktree inventory and cleanup
+
+`internal/worktree` resolves repositories from aq item history, live session
+directories, known agent roots and configured scan roots, or from an explicit
+repository or worktree path. It deduplicates repositories by canonical common
+Git directory and reads their NUL-delimited `git worktree list` output. Git
+administrative paths distinguish linked worktrees from main checkouts,
+submodules and bare repository entries. Cleanup verifies that a target and
+its administrative entry point to each other, or that the registry uniquely
+records a missing target. Inventory batches per-repository metadata and runs
+per-worktree checks with bounded concurrency and deadlines. Directory sizes
+are measured only on request.
+
+Git inspection and removal require same-UID ownership of the repository,
+worktree and Git administrative directories. Git subprocesses strip inherited
+repository and config overrides, disable prompts, optional locks, fsmonitor,
+untracked cache, submodule recursion and automatic maintenance, and cap command
+time and output. The user guide describes the states and selection rules.
+[Git worktrees](guide.md#git-worktrees)
+
+The daemon serves inventory, planning, and execution through `worktrees`,
+`worktrees_clean_plan`, and `worktrees_clean`. Default inventory scans
+coalesce and cache their results for 60 seconds in `wtCache`. Rescan bypasses
+completed cached results. Planning and execution check consumers through
+same-UID procfs `cwd`, `fd` and `maps`, active aq task and reservation paths
+including recovery and failed teardown, and running Docker bind mounts. Docker
+binds on ancestor paths also protect the worktree. Cleanup fails closed when
+required procfs or Docker evidence is unavailable. A bounded structural walk
+includes Git-ignored directories and blocks nested Git repositories (including
+bare repositories), populated submodules, mount points, and incomplete
+inspection, even with force.
+
+Execution holds the cancellation-aware `cleanMu` shared with manual and
+automatic `/tmp` cleanup. Immediately before each removal it checks ownership,
+device and inode, registration, consumer evidence, tree structure, and the
+planned branch, HEAD, activity and safety signals. It invokes targeted
+`git worktree remove` for both present and verified-missing targets. Optional
+branch deletion uses `git branch -d` only after successful worktree removal and
+renewed integration ancestry and checkout checks. Removals and partial
+failures in worktree cleanup invalidate both `wtCache` and `tmpCache`.
+`/tmp` cleanup also invalidates the worktree cache when it changes the
+filesystem, so a worktree under `/tmp` cannot leave a stale inventory entry.
+
+A residual race remains between aq's descriptor and identity checks and Git
+opening the target path by name in `git worktree remove`. A hostile same-UID
+process can swap paths in the brief interval between the checks and the Git
+open. The single-user trust model and same-UID ownership checks limit exposure.
+[Security policy](../SECURITY.md#trust-model)
+
 ## Design choices and boundaries
 
 Systemd owns process lifetimes and cgroup enforcement; SQLite keeps state and
@@ -490,6 +539,7 @@ Some operational limits matter when debugging:
 | `internal/levelalarm` | sustained-window and consecutive-pass alert episodes |
 | `internal/tmpscan` | `/tmp` inventory, process/mount attribution, and orphan classification |
 | `internal/tmpclean` | safe `/tmp` cleanup planning, Git checks, and mount-safe `os.Root` removal |
+| `internal/worktree` | Git worktree discovery, inventory, and two-phase cleanup |
 | `internal/cron` | zero-dependency 5-field cron parser and DST-safe scheduler |
 | `internal/model` | items, states, reasons, priorities, events |
 | `internal/config` | loading, defaults, validation, paths |

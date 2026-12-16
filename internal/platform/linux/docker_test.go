@@ -2,6 +2,7 @@ package linux
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -24,19 +25,21 @@ type dockerFixture struct {
 	body       map[string]string // project -> JSON body
 }
 
-func newDockerFixture(t *testing.T) *dockerFixture {
+func dockerTestDir(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "aqd")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+func newDockerFixture(t *testing.T) *dockerFixture {
+	t.Helper()
+	dir := dockerTestDir(t)
 	f := &dockerFixture{sock: filepath.Join(dir, "d.sock"), root: filepath.Join(dir, "cg"), body: map[string]string{}}
-	l, err := net.Listen("unix", f.sock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.srv = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	f.srv = startDockerTestServer(t, f.sock, func(w http.ResponseWriter, r *http.Request) {
 		flt := r.URL.Query().Get("filters")
 		f.mu.Lock()
 		f.filters = append(f.filters, flt)
@@ -48,11 +51,21 @@ func newDockerFixture(t *testing.T) *dockerFixture {
 		}
 		f.mu.Unlock()
 		w.Write([]byte(body))
-	}))
-	f.srv.Listener = l
-	f.srv.Start()
-	t.Cleanup(f.srv.Close)
+	})
 	return f
+}
+
+func startDockerTestServer(t *testing.T, socket string, handler http.HandlerFunc) *httptest.Server {
+	t.Helper()
+	l, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(handler)
+	srv.Listener = l
+	srv.Start()
+	t.Cleanup(srv.Close)
+	return srv
 }
 
 func (f *dockerFixture) cgroup(t *testing.T, rel string, current, inactive string) {
@@ -219,5 +232,103 @@ func TestDockerMeterSources(t *testing.T) {
 	want := map[string]string{"aaa": "docker:shop", "bbb": "docker:lonely", "ccc123456789012345": "docker:ccc123456789"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)
+	}
+}
+
+func TestRunningBindMounts(t *testing.T) {
+	socket := filepath.Join(dockerTestDir(t), "docker.sock")
+	startDockerTestServer(t, socket, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.RequestURI() != "/containers/json?all=0" {
+			http.Error(w, "unexpected "+r.Method+" "+r.URL.RequestURI(), http.StatusBadRequest)
+			return
+		}
+		w.Write([]byte(`[
+			{"Id":"first","Names":["/builder"],"Mounts":[
+				{"Type":"bind","Source":"/repo//worktree/."},
+				{"Type":"volume","Source":"/volumes/data"},
+				{"Type":"bind","Source":"/another"},
+				{"Type":"bind","Source":"/repo/link/../wt"}
+			]},
+			{"Id":"empty","Mounts":[]},
+			{"Id":"unnamed","Mounts":[{"Type":"bind","Source":"/source"}]}
+		]`))
+	})
+	want := []platform.BindMount{
+		{Container: "builder", Source: "/repo/worktree"},
+		{Container: "builder", Source: "/another"},
+		{Container: "builder", Source: "/repo/link/../wt"},
+		{Container: "unnamed", Source: "/source"},
+	}
+	m := NewDockerMeter(DockerMeterConfig{Socket: socket})
+	for _, tc := range []struct {
+		name string
+		read func(context.Context) ([]platform.BindMount, error)
+	}{
+		{"standalone", func(ctx context.Context) ([]platform.BindMount, error) {
+			return RunningBindMounts(ctx, socket)
+		}},
+		{"meter", m.RunningBindMounts},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := tc.read(context.Background())
+			if err != nil || !reflect.DeepEqual(got, want) {
+				t.Fatalf("bind mounts = %+v, error = %v, want %+v", got, err, want)
+			}
+		})
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	if got, err := RunningBindMounts(ctx, socket); got != nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expired context: bind mounts = %+v, error = %v", got, err)
+	}
+}
+
+func TestRunningBindMountsMissingSocket(t *testing.T) {
+	socket := filepath.Join(dockerTestDir(t), "missing.sock")
+	if got, err := RunningBindMounts(context.Background(), socket); got != nil || err != nil {
+		t.Fatalf("missing socket: bind mounts = %+v, error = %v", got, err)
+	}
+}
+
+func TestRunningBindMountsUnreachableSocket(t *testing.T) {
+	socket := filepath.Join(dockerTestDir(t), "docker.sock")
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.SetUnlinkOnClose(false)
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := RunningBindMounts(context.Background(), socket); got != nil || err == nil {
+		t.Fatalf("unreachable socket: bind mounts = %+v, error = %v", got, err)
+	}
+}
+
+func TestRunningBindMountsInvalidResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"HTTP failure", http.StatusInternalServerError, "[]"},
+		{"malformed JSON", http.StatusOK, `[{"Id":`},
+		{"null listing", http.StatusOK, "null"},
+		{"omitted mounts", http.StatusOK, `[{"Id":"c1","Names":["/app"]}]`},
+		{"null mounts", http.StatusOK, `[{"Id":"c1","Mounts":null}]`},
+		{"empty mount type", http.StatusOK, `[{"Id":"c1","Mounts":[{"Type":"","Source":"/repo"}]}]`},
+		{"empty bind source", http.StatusOK, `[{"Id":"c1","Mounts":[{"Type":"bind","Source":""}]}]`},
+		{"relative bind source", http.StatusOK, `[{"Id":"c1","Mounts":[{"Type":"bind","Source":"relative/path"}]}]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			socket := filepath.Join(dockerTestDir(t), "docker.sock")
+			startDockerTestServer(t, socket, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				w.Write([]byte(tc.body))
+			})
+			if got, err := RunningBindMounts(context.Background(), socket); got != nil || err == nil {
+				t.Fatalf("invalid response: bind mounts = %+v, error = %v", got, err)
+			}
+		})
 	}
 }

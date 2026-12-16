@@ -97,6 +97,8 @@ to pass the count via `$AQ_CPUS`.
 | Inspect each agent session's memory, swap and idle time | `aq top --sessions` |
 | See what takes up space in `/tmp` | `aq tmp` |
 | Preview orphan cleanup in `/tmp` | `aq tmp clean --orphans --dry-run` |
+| List linked Git worktrees and see their state | `aq wt` |
+| Preview cleanup of stale Git worktrees | `aq wt clean --stale --dry-run` |
 | Feed a panel or status bar (JSON) | `aq dashboard` |
 | Summarize the last week | `aq stats --since 7d` |
 | See who wrote to the disk, by source | `aq stats disk` |
@@ -137,6 +139,7 @@ of memory, though the host can still run out.
 - **Recurring jobs.** Use a stable `--name` so aq can [estimate memory and duration](docs/guide.md#profiles-and-estimates) from previous runs.
 - **Docker Compose.** Containers run outside task limits. [Reserve capacity](docs/guide.md#reservations) with `aq reserve` and run tests with `--within`.
 - **Memory and disk.** `aq top --sessions` shows memory per session. You can [track disk writes](docs/guide.md#disk-writes) and [configure temporary file cleanup](docs/guide.md#temporary-files-and-session-alerts).
+- **Git worktrees.** `aq wt` finds linked worktrees and shows which are stale. Preview and remove selected worktrees manually with `aq wt clean`. See [Git worktrees](docs/guide.md#git-worktrees).
 
 <details>
 <summary>Example output of aq top</summary>

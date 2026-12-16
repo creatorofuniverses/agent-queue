@@ -1,6 +1,6 @@
 ---
 name: aq
-description: Use before running heavy work on this host — full or parallel test suites (pytest -n, go test ./..., e2e), docker compose stands and testcontainers, big builds, an experimental stand you will keep up — to size it, queue it with a memory budget, and get woken when it ends instead of hanging the machine.
+description: Use before running heavy work on this host — full or parallel test suites (pytest -n, go test ./..., e2e), docker compose stands and testcontainers, big builds, an experimental stand you will keep up — to size it, queue it with a memory budget, and get woken when it ends instead of hanging the machine. Also use for Git worktree inventory and cleanup.
 ---
 
 # Running heavy work through aq
@@ -198,6 +198,23 @@ if you caused it, stop that work.
 down and `aq release` their reservations; cancel queued work you no longer need
 (`aq cancel ID`). An abandoned reservation holds memory from everyone until its
 TTL runs out.
+
+### Worktree hygiene
+
+Use `aq wt` (alias `aq worktrees`) to inspect linked Git worktrees. Show the
+cleanup plan with `aq wt clean --stale --dry-run` before asking for approval.
+
+- **Own disposable worktrees only.** Remove a temporary worktree you created
+  with `git worktree remove <path>` or `aq wt clean --delete-branch=false <path>`
+  once authorized work is preserved, all dependent `aq` tasks and reservations
+  have finished, and your shell is outside the worktree. Always pass
+  `--delete-branch=false` to `aq wt clean` unless the user explicitly authorized
+  branch deletion.
+- **Never publish solely to clean up.** Do not commit, push, or merge unasked
+  just to make a worktree cleanable.
+- **Require user approval.** Ask before removing a worktree you did not create,
+  executing bulk cleanup (`--stale`, `--prunable`), using `--force`, or enabling
+  `--delete-branch`.
 
 ## Recipes
 
