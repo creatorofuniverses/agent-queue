@@ -5,10 +5,9 @@ description: Use before running heavy work on this host — full or parallel tes
 
 # Running heavy work through aq
 
-This host runs several agents at once. A heavy command started directly competes
-for memory with everyone else and can freeze the whole machine. `aq` queues it
-with a memory limit and starts it when the memory is really free. You lose a few
-seconds of queueing at worst; an OOM-frozen host loses everyone's work.
+Several agents share this host's memory and CPUs. Submit heavy work through
+`aq` with explicit limits. Jobs can wait while resources are busy. Check
+`aq list` for the reason and keep the original job ID.
 
 ## 1. Is it heavy?
 
@@ -51,8 +50,8 @@ each command by the table above, through aq or directly.
    `--memory` is the kill limit; the pool is charged `--expected` (default: the
    limit). When you know the usual peak is well below the limit, pass it as
    `--expected`: the task starts sooner and the limit still catches a spike.
-   `$TMPDIR` of a task is in RAM (tmpfs) and counts against `--memory`: add what
-   the task writes there (pytest `tmp_path`, unpacked wheels, build output). Do
+   When `$TMPDIR` is on tmpfs, include temporary files in `--memory`
+   (pytest `tmp_path`, unpacked wheels, build output). Do
    not point `TMPDIR` or pytest `--basetemp` at a disk directory to "save" memory:
    that wears the SSD; raise `--memory` instead, and tell the user if temp files
    are huge.

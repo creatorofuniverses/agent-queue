@@ -1,27 +1,19 @@
-[← README](../README.md)
+[← README](../README.md) · [Русский](guide.ru.md)
 
 # User guide
 
-- [Requirements](#requirements)
-- [Installation](#installation)
-- [Help and output](#help-and-output)
-- [Running tasks](#running-tasks)
-- [Profiles and estimates](#profiles-and-estimates)
-- [Watching and waiting](#watching-and-waiting)
-- [Retention](#retention)
-- [Diagnostics: `aq doctor`](#diagnostics-aq-doctor)
-- [Changing the pool](#changing-the-pool)
-- [OOM and other failures](#oom-and-other-failures)
-- [Cancellation](#cancellation)
-- [Reservations](#reservations)
-- [Notifications](#notifications)
-- [MCP](#mcp)
-- [Hook](#hook)
-- [Recovery](#recovery)
-- [Limitations of the current version](#limitations-of-the-current-version)
-- [Development](#development)
-- [Further reading](#further-reading)
-- [License](#license)
+New to aq? Follow the [first run](../README.md#start-here) through a small job
+that needs no project dependencies.
+
+| I want to… | Read |
+|---|---|
+| Prepare the machine | [Requirements](#requirements) · [Installation](#installation) · [Changing the pool](#changing-the-pool) |
+| Run a command and get the result | [Running tasks](#running-tasks) · [Waiting and exit codes](#watching-and-waiting) · [Cancellation](#cancellation) · [Help](#help-and-output) |
+| Choose limits | [Profiles and estimates](#profiles-and-estimates) · [Docker reservations](#reservations) |
+| Connect an agent | [Clients](../README.md#using-aq-with-coding-agents) · [Notifications](#notifications) · [Pi](#pi) · [MCP](#mcp) · [Hook](#hook) |
+| Inspect resource use | [Temporary files and sessions](#temporary-files-and-session-alerts) · [Disk writes](#disk-writes) · [Dashboard](#dashboard-snapshot) · [Retention](#retention) |
+| Diagnose a problem | [Diagnostics](#diagnostics-aq-doctor) · [OOM and other failures](#oom-and-other-failures) · [Recovery](#recovery) |
+| Explore the design | [Limitations](#limitations-of-the-current-version) · [Development](#development) · [Further reading](#further-reading) · [License](#license) |
 
 ## Requirements
 
@@ -31,96 +23,104 @@
 
 ## Installation
 
-Choose your pool before installing: follow the [first-run setup](../README.md#start-here). In particular, the default `pool_cpus = 16` must not exceed the machine’s CPU count.
+[Prepare the config](../README.md#start-here) in the repository checkout.
+Check both pool settings before installing. `pool_memory` (default `16G`)
+must leave the configured fraction of `MemTotal` free for the host (10% by
+default). `pool_cpus` (default 16) cannot exceed the machine's CPU count.
+Out-of-range values prevent startup (`CONFIG_INVALID`).
 
 ```sh
 just install
+export PATH="$HOME/.local/bin:$PATH"
+aq doctor
+systemctl --user status aq.service
 ```
 
-`just install` builds `bin/aq` and:
+The service should be active. For each `FAIL` line, read the code and hint.
+Warnings need context. For example, a missing `t3` does not affect other
+clients, while `TMP_LOW` can keep new jobs waiting for space. See
+[diagnostics](#diagnostics-aq-doctor).
 
-- puts the binary in `~/.local/bin/aq`;
-- puts `aq.service` and `aq.slice` in `~/.config/systemd/user/`;
-- copies `deploy/config.example.toml` to `~/.config/agent-queue/config.toml`
-  only if there is no config yet (an existing one is never edited; for the
-  hints below a commented-out entry counts as absent);
-- prints a hint for each name a configured `agent_processes` lacks. Without
-  `openclaude`, OpenClaude's sessions are not counted and its commands belong
-  to `cli` or to the session of an agent it was started from; without
-  `opencode`, OpenCode's processes are not counted and its commands are
-  identified by the environment alone, so an inherited variable of another
-  agent can file them under that agent's session;
-- prints a hint when the config has no adapter for OpenCode, as a list of its
-  own `[[agents]]` does without one: until there is one (`identity_env =
-  "OPENCODE_SESSION_ID"`, `delivery = "client-wait"`), OpenCode's commands
-  belong to `cli` (with the `opencode` name in the list; without it the
-  environment decides, as above) and its MCP submissions are rejected with
-  `session identity unknown`. Two adapters on that variable leave an OpenCode
-  call no session either, and get a hint to keep one;
-- prints a hint when an explicit config omits the `pi` or `agy` process or the
-  Pi, Antigravity or T3 Code adapter. See [Pi](#pi) for Pi's entries;
-  Antigravity uses process name `"agy"` and adapter `name = "agy"`,
-  `identity_env = "ANTIGRAVITY_CONVERSATION_ID"`, `delivery = "client-wait"`;
-  T3 Code uses adapter `name = "t3"`, `identity_env = "T3CODE_THREAD_ID"`,
-  `delivery = "push"`, `command = ["t3", "thread", "send", "{session}", "{text}"]`.
-- the hints come from the config as the freshly built `aq` reads it, so they
-  hold in any form of TOML: a commented-out entry counts as absent, `agents =
-  []` keeps the default adapters and gets no hint, and a string that merely
-  contains the assignment is not the adapter. A config `aq` cannot read gets a
-  warning in place of the hints: the daemon will not start with it.
-- runs `systemctl --user daemon-reload`, enables `aq.service` and
-  (re)starts it, so running `just install` again updates the running daemon;
-- copies the `aq` skill separately for each agent: `deploy/skills/claude/aq` to
-  `~/.claude/skills/aq` and, for OpenClaude, to `~/.openclaude/skills/aq`,
-  `deploy/skills/codex/aq` to `~/.codex/skills/aq`, `deploy/skills/opencode/aq`
-  to `~/.config/opencode/skills/aq` and `deploy/skills/agy/aq` to
-  `~/.gemini/config/skills/aq` (the paths can be changed with
-  `CLAUDE_SKILLS`/`CODEX_SKILLS`/`OPENCLAUDE_SKILLS`/`OPENCODE_SKILLS`/`AGY_SKILLS`; an
-  empty value means do not install). The reminder hooks for Claude Code, OpenClaude
-  and Codex are set up separately;
-- installs the Pi skill and aq extension under `~/.pi/agent`
-  (`PI_CODING_AGENT_DIR` can set another directory or skip both with an empty value);
-- if linger is off, prints a hint: without `loginctl enable-linger $USER`
-  the daemon and all tasks stop when the last session ends.
+If you already followed the first run, skip reinstalling and
+[run your own command](#running-tasks).
 
-Before installing, check `pool_memory` in the example config: the default
-`16G` must be no more than `MemTotal` minus the 10 % reserve, otherwise the
-daemon will not start (`CONFIG_INVALID`).
+### What the installer changes
 
-Directories can be overridden with environment variables: `BINDIR`, `UNITDIR`,
-`CONFDIR`, `STATEDIR`, `CLAUDE_SKILLS`, `CODEX_SKILLS`, `OPENCLAUDE_SKILLS`,
-`OPENCODE_SKILLS`, `AGY_SKILLS`, `PI_CODING_AGENT_DIR`, and `SYSTEMCTL`
-(default `systemctl --user`). For example,
-`SYSTEMCTL=true just install` only lays out the files.
+The installer builds `bin/aq`, places it in `~/.local/bin/aq` and copies
+`aq.service` and `aq.slice` to `~/.config/systemd/user/`. It creates
+`~/.config/agent-queue/config.toml` from the example only if the file is
+missing. It checks existing configurations and leaves them unchanged.
+
+After `systemctl --user daemon-reload`, the installer enables and restarts
+`aq.service`. Run `just install` again to upgrade. If linger is off, the
+service and jobs stop when your last session ends. To keep them running,
+use `loginctl enable-linger $USER`.
+
+The installer copies the [skills](../deploy/skills/) to these locations.
+Set a variable to an empty string to skip that client.
+[Hooks](#hook) are opt-in.
+
+| Client | Skill directory | Installer variable |
+|---|---|---|
+| Claude Code | `~/.claude/skills/aq` | `CLAUDE_SKILLS` |
+| OpenClaude | `~/.openclaude/skills/aq` | `OPENCLAUDE_SKILLS` |
+| Codex | `~/.codex/skills/aq` | `CODEX_SKILLS` |
+| OpenCode | `~/.config/opencode/skills/aq` | `OPENCODE_SKILLS` |
+| Antigravity | `~/.gemini/config/skills/aq` | `AGY_SKILLS` |
+| Pi | `~/.pi/agent/skills/aq` | `PI_CODING_AGENT_DIR` |
+
+For Pi the variable sets the entire agent directory, including the
+[extension](#pi) in `~/.pi/agent/extensions/agent-queue`. OpenClaude uses
+the Claude Code skill.
+
+<details>
+<summary>Hints for existing agent configurations</summary>
+
+Compare your file with the [example config](../deploy/config.example.toml).
+The installer reads it the same way as the daemon. Commented entries have
+no effect. `agents = []` keeps the defaults. A nonempty `[[agents]]` list
+replaces them entirely. An unreadable config produces a warning during
+installation and prevents the daemon from starting.
+
+- **OpenClaude.** Without `openclaude` in `[stats] agent_processes`, aq misses
+  OpenClaude sessions and can attribute jobs to `cli` or the parent session.
+- **OpenCode.** Check for the `opencode` process name and exactly one adapter
+  with `identity_env = "OPENCODE_SESSION_ID"` and `delivery = "client-wait"`.
+  Without the process name, aq relies on environment variables and may pick
+  a parent session. With the process name but no adapter, commands belong to
+  `cli`. Missing or duplicate adapters prevent MCP from identifying the
+  session (`session identity unknown`).
+- **Pi and Antigravity.** [Pi](#pi) needs the `pi` process and an adapter
+  using `PI_SESSION_ID`. Antigravity needs the `agy` process and an `agy`
+  adapter using `ANTIGRAVITY_CONVERSATION_ID`. Both use `client-wait`.
+- **T3 Code.** The `t3` adapter uses `T3CODE_THREAD_ID` and `push` delivery.
+  The default command is `["t3", "thread", "send", "{session}", "{text}"]`.
+
+</details>
+
+Other [installer variables](../justfile) include `BINDIR`, `UNITDIR`,
+`CONFDIR`, `STATEDIR`, `SYSTEMCTL` and `LOGINCTL`. Setting `SYSTEMCTL=true`
+installs the files without managing the service. For custom config and state
+paths, set `AQ_CONFIG` and `AQ_STATE_DIR` for both the daemon and CLI.
 
 If the installed `aq` responds and the queue has tasks or reservations,
 `install`, `uninstall` and `purge` first list them. A restart is safe for them:
 tasks keep running, `aq wait` reconnects, and the daemon saves the in-memory run
 samples and guard history on a clean stop and restores them on start.
 
-Check after installation:
-
-```sh
-aq doctor
-systemctl --user status aq.service
-```
-
-All `aq doctor` lines should be `ok`. If you run `aq doctor` before the daemon
-has started for the first time, it will correctly report `SLICE_MISSING`,
+Before the first daemon startup, expect `SLICE_MISSING`,
 `KILL_DROPIN_MISSING` and `DAEMON_UNAVAILABLE`: `aq.slice` and the runtime
 drop-in `$XDG_RUNTIME_DIR/systemd/user/aq-.service.d/99-aq-kill.conf` are
 created by the daemon at startup. After `systemctl --user start aq.service`
 these checks pass.
 
-Removal:
+### Removal
 
-```sh
-just uninstall   # stops and disables the service, removes the binary and units
-just purge       # same, plus removes ~/.local/state/agent-queue (DB and logs)
-```
+`just uninstall` stops the service and removes the binary, units, skills
+and Pi extension. It keeps your configuration, database and logs.
 
-`just uninstall` keeps the DB, logs and config. `just purge` removes the state
-but also keeps the config.
+**`just purge` also deletes the database and logs** under
+`~/.local/state/agent-queue`. It keeps your configuration.
 
 ## Help and output
 
@@ -143,9 +143,17 @@ task or reservation ID, a unique prefix of at least 4 characters is enough
 
 ## Running tasks
 
+Run `aq submit` from your project's working directory. Put aq options
+before `--` and the command with its arguments after it. Save the ID from
+stdout to check status and read logs. This example assumes pytest and
+pytest-xdist are installed in `.venv`.
+
 ```sh
-aq submit --memory 4G --cpus 2 --timeout 30m -- \
-  bash -lc '/path/.venv/bin/python -m pytest -n "$AQ_CPUS"'
+id=$(aq submit --memory 4G --cpus 2 --timeout 30m -- \
+  bash -lc '.venv/bin/python -m pytest -n "$AQ_CPUS"')
+aq status "$id"
+aq wait "$id"
+aq logs "$id" --tail 50
 ```
 
 - `--memory` (required when there is no usable history): the hard memory limit
@@ -205,8 +213,6 @@ min_tmp_free = "2G"
 min_tmp_inodes = 100000
 ```
 
-`aq submit` prints the task id and returns immediately.
-
 ## Profiles and estimates
 
 Give recurring runs a stable `--name`, for example `tests-unit`. Without an
@@ -232,7 +238,8 @@ The first run requires `--memory`. After at least one usable run, memory can be
 omitted:
 
 ```sh
-aq submit --name tests-unit --memory 2G --cpus 2 --timeout 15m -- pytest tests/unit
+id=$(aq submit --name tests-unit --memory 2G --cpus 2 --timeout 15m -- pytest tests/unit)
+aq wait "$id"
 aq profile list
 aq profile show tests-unit          # short name = <repository root>:tests-unit
 aq submit --name tests-unit --cpus 2 --timeout 15m -- pytest tests/unit
@@ -283,7 +290,7 @@ aq wait <id>         # waits for completion, prints the outcome and exits with a
 
 | `aq wait` code | Meaning |
 |---|---|
-| 0 | `SUCCEEDED` |
+| 0 | `SUCCEEDED` or a reservation in `GRANTED` / `EXPIRING` |
 | 1 | `COMMAND_FAILED` (the command exited with a nonzero code; it is in `aq status`) |
 | 2 | `OOM`, `OOM_GROUP`, `OOM_HOST_GUARD` |
 | 3 | `TIMEOUT` |
@@ -292,6 +299,7 @@ aq wait <id>         # waits for completion, prints the outcome and exits with a
 | 6 | the reservation is no longer held (see "Reservations") |
 | 64 | usage error |
 | 69 | daemon unavailable |
+| 130 | Wait interrupted. Resume with `aq wait ID`. The job was not cancelled |
 
 For a failed task, `aq wait` also prints the last 5 lines of its stderr on
 stderr (`stderr (last 5 lines):`), and `aq result` ends with them
@@ -368,14 +376,16 @@ The daemon scans every 10 minutes by default. `aq tmp --rescan` joins a running
 scan if there is one. Otherwise it reuses a report under one minute old or
 starts a scan if the report is older or absent.
 
-To remove stale entries safely, run `aq tmp clean`:
+Preview which entries aq would remove or skip. This command leaves files in place.
 
 ```sh
-aq tmp clean --orphans --dry-run          # preview what would be removed and skipped
-aq tmp clean --orphans                    # show plan and ask for confirmation
-aq tmp clean --orphans --force-git --yes  # include dirty/unpushed/no-remote git dirs, no prompt
-aq tmp clean /tmp/old-dir                 # remove an explicit orphan, candidate or recent path
+aq tmp clean --orphans --dry-run
 ```
+
+If the plan looks right, run `aq tmp clean --orphans` and confirm.
+For a single directory, use a path such as `aq tmp clean /tmp/old-dir`.
+The `--yes` flag skips confirmation. Combining it with `--force-git`
+can delete unpublished changes.
 
 `aq tmp clean` never removes entries in state `aq_task`, `in_use`, or `live`.
 By default cleanup is manual-only; you can enable automatic orphan cleanup by
@@ -678,8 +688,16 @@ stopping tasks. Each error is marked with a code (`CGROUP_V2_MISSING`,
 `CONTROLLER_MISSING`, `SLICE_MISSING`, `PROBE_FAILED`, `CONFIG_INVALID`,
 `DISK_LOW`, `DAEMON_UNAVAILABLE`, `SYSTEMD_TOO_OLD`, `KILL_DROPIN_MISSING`) and
 a hint. `IO_NOT_DELEGATED` is a warning, not a failure: tasks run, but record no
-disk bytes (see "Disk writes"). `TMP_ON_DISK` (temp dirs fell back to the state
+[disk writes](#disk-writes). `TMP_ON_DISK` (temp dirs fell back to the state
 dir) and `TMP_LOW` (the queue holds for temp space) are warnings too.
+
+For `ADAPTER_UNAVAILABLE`, check which client is affected. For example,
+`adapter:codex` reports `FAIL` if the daemon cannot find `codex` on its `PATH`.
+If you use Codex, set an absolute path in `command`. Otherwise you can omit
+its block from an explicit `[[agents]]` list while keeping the adapters
+you need. A missing optional `t3` produces a warning. After
+[restarting the daemon](#changing-the-pool), run `aq doctor` again.
+See [notifications](#notifications).
 
 ## Changing the pool
 
@@ -926,6 +944,15 @@ amount go to the owner; expiry, holds by tasks, the outcome and forced teardown
 go to the operator (see below).
 
 ## Notifications
+
+Start with the [client table](../README.md#using-aq-with-coding-agents).
+With `client-wait` the client runs `aq wait ID`. With `push` the daemon
+runs a delivery command. Check the `adapter:NAME` line in `aq doctor`.
+If a command is missing, check the service's `PATH` or use an absolute
+path in `command`. For a new client, see the
+[sample adapter](../CONTRIBUTING.md#adding-an-agent-client).
+
+### How aq identifies a session
 
 The client detects the session from the agent process aq was started from (a
 process named in `stats.agent_processes`: Codex, Claude Code, OpenClaude,
@@ -1244,6 +1271,10 @@ its own copy there, written for its tools.
 - Linux with systemd and cgroup v2 only, user mode only.
 
 ## Development
+
+Run tests as an unprivileged user. The `just test-install` recipe needs
+ripgrep (`rg`). See [Contributing](../CONTRIBUTING.md#adding-an-agent-client)
+to add a client and verify that events reach the right session.
 
 ```sh
 just build              # bin/aq

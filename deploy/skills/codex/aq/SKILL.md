@@ -49,8 +49,8 @@ workload: the hint can also match quoted text or a light command.
    `--memory` is the kill limit; the pool is charged `--expected` (default: the
    limit). When the usual peak is known to be well below the limit, pass it as
    `--expected`: the task starts sooner and the limit still catches a spike.
-   A task's `$TMPDIR` is on tmpfs and counts against `--memory`: include what it
-   writes there (pytest `tmp_path`, unpacked wheels, build output). Never move
+   When `$TMPDIR` is on tmpfs, include temporary files in `--memory`
+   (pytest `tmp_path`, unpacked wheels, build output). Never move
    `TMPDIR` or pytest `--basetemp` to a disk directory to save memory; that wears
    the SSD. Raise `--memory` and tell the user if temp files are huge.
 3. **Timeout:** start around 2× the expected duration. This kills an overlong

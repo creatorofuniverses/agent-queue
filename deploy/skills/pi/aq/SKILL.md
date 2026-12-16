@@ -49,5 +49,5 @@ that `/reload` loads the aq session extension and that the aq config lists
 the `pi` process and its `PI_SESSION_ID` adapter. The MCP launch must use the same
 aq runtime directory as Pi.
 
-Run `aq help CMD` for flags and examples. A stopped daemon exits with code
-69. Report that rather than starting heavy work outside the queue.
+Run `aq help CMD` for flags and examples. The CLI exits with code 69 when the daemon
+is unavailable. Report that rather than starting heavy work outside the queue.

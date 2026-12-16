@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2048" height="768" viewBox="0 0 1024 384" role="img" aria-labelledby="title description">
+  <title id="title">aq — agent queue</title>
+  <desc id="description">Build and lint share a 16 GiB memory pool. Tests need all 16 GiB and wait in the queue.</desc>
+  <style>
+    .paper { fill: #f7f5eb }
+    .ink { fill: #092d2b }
+    .rule { stroke: #092d2b }
+    .build { fill: #60dabc }
+    .lint { fill: #ffac47 }
+    @media (prefers-color-scheme: dark) {
+      .paper { fill: #082624 }
+      .ink { fill: #f2f1e7 }
+      .rule { stroke: #f2f1e7 }
+      .build { fill: #63e4c1 }
+      .lint { fill: #ffb454 }
+    }
+    text { font-family: Menlo, "DejaVu Sans Mono", monospace; font-size: 22px }
+    .label { font-size: 19px; font-weight: bold; letter-spacing: 0.6px }
+    .task { font: bold 50px Arial, Helvetica, sans-serif; letter-spacing: -2px }
+  </style>
+  <defs>
+    <pattern id="dots" width="10" height="10" patternUnits="userSpaceOnUse">
+      <circle class="ink" cx="5" cy="5" r="1.2" opacity=".36"/>
+    </pattern>
+    <pattern id="hatch" width="10" height="10" patternUnits="userSpaceOnUse">
+      <path class="rule" d="M-1 1 1-1 M0 10 10 0 M9 11 11 9" opacity=".21" stroke-width="2"/>
+    </pattern>
+    <pattern id="scale" width="14" height="54" patternUnits="userSpaceOnUse" x="338" y="84">
+      <path class="rule" stroke-width="2" d="M0 1H14 M8 14H14 M8 27H14 M8 40H14"/>
+    </pattern>
+  </defs>
+
+  <rect class="paper" width="1024" height="384"/>
+  <g class="ink">
+    <path transform="translate(48 102) scale(1.03)" fill-rule="evenodd"
+      d="M50 0a50 50 0 1 0 24 94v5h26V50A50 50 0 0 0 50 0M50 26a24 24 0 1 1 0 48 24 24 0 0 1 0-48
+         M159 0a50 50 0 1 0 24 94v34h26V1h-26v5A50 50 0 0 0 159 0M159 26a24 24 0 1 1 0 48 24 24 0 0 1 0-48"/>
+    <text x="156" y="277" text-anchor="middle" style="font-size:26px;font-weight:bold;letter-spacing:1.75px">agent queue</text>
+  </g>
+
+  <text class="ink label" x="360" y="53">16 GiB RAM</text>
+  <path class="rule" d="M499 46H976" opacity=".36"/>
+  <rect x="338" y="84" width="14" height="218" fill="url(#scale)"/>
+
+  <!-- Height is memory. Width is illustrative time, left to right. -->
+  <rect class="lint" x="360" y="84" width="252" height="50"/>
+  <rect x="615" y="84" width="85" height="50" fill="url(#dots)"/>
+  <rect class="build" x="360" y="138" width="340" height="162"/>
+  <g fill="#092d2b" text-anchor="middle">
+    <text class="task" x="449" y="120" style="font-size:34px">lint</text>
+    <text x="534" y="117">4 GiB</text>
+    <text class="task" x="530" y="220">build</text>
+    <text x="530" y="255">12 GiB</text>
+  </g>
+  <rect x="704" y="84" width="272" height="216" fill="url(#hatch)"/>
+  <rect class="paper" x="768" y="145" width="144" height="94"/>
+  <g class="ink" text-anchor="middle">
+    <text class="task" x="840" y="193">tests</text>
+    <text x="840" y="228">16 GiB</text>
+  </g>
+  <text class="ink label" x="360" y="348">RUNNING</text>
+  <path class="rule" d="M461 341H683 M676 334l7 7-7 7" fill="none" stroke-width="1.6"/>
+  <text class="ink label" x="704" y="348">QUEUED</text>
+</svg>

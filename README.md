@@ -1,33 +1,145 @@
 English · [Русский](README.ru.md)
 
-# aq — local resource broker and host guard for coding agents
+# aq — a shared job queue for coding agents on Linux
 
 [![CI](https://github.com/creatorofuniverses/agent-queue/actions/workflows/ci.yml/badge.svg)](https://github.com/creatorofuniverses/agent-queue/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Platform: Linux](https://img.shields.io/badge/platform-Linux%20(systemd%20%2B%20cgroup%20v2)-informational)](docs/guide.md#installation)
 
-![Agents and you send heavy commands to aq; it queues them and runs them on one Linux machine within its memory and CPU](docs/assets/aq-header.png)
+![A build takes 12 GiB and lint takes 4 GiB of a 16 GiB pool. Tests need the full 16 GiB and wait.](docs/assets/aq-header.svg)
 
-Running tests in one terminal, building in another, and letting a handful of
-coding agents work alongside you? They all share the same RAM, CPUs, NVMe drive,
-and `/tmp`. Starting every heavy command at once can freeze the workstation,
-trigger host-wide OOM kills, fill `/tmp`, or burn through SSD write endurance.
+**aq helps you and your coding agents share RAM and CPUs on one machine.**
+Submit a build or test run with a memory limit, CPU budget and timeout.
+Jobs run in parallel when they fit. If a job has to wait, `aq list` shows why.
 
-**aq is a local resource broker and host guard for Linux.** Submit heavy jobs
-with a memory budget, CPU allocation, and timeout; reserve capacity for Docker
-Compose stands; monitor agent sessions, disk writes, and `/tmp` usage; and
-clean stale temporary files manually or on a schedule. One static Go binary
-provides the CLI, `systemd --user` daemon, and stdio MCP server.
+In the diagram, the build has 12 of the 16 GiB. Tests need all 16 GiB,
+but lint fits in the remaining 4 GiB. If aq expects lint to finish before
+tests can start, it lets lint go first. This is called
+[backfill](docs/guide.md#profiles-and-estimates).
+
+[Start here](#start-here) · [Connect an agent](#using-aq-with-coding-agents) · [User guide](docs/guide.md) · [Contributing](#contributing)
+
+## Start here
+
+You need **Linux, systemd 254 or newer, and cgroup v2** with the `memory`, `cpu`
+and `pids` controllers delegated to your user. Building requires **Go 1.26** and
+[just](https://github.com/casey/just). There is no macOS or Windows backend.
+
+### 1. Size the pool
+
+```sh
+git clone https://github.com/creatorofuniverses/agent-queue.git
+cd agent-queue
+mkdir -p ~/.config/agent-queue
+test -e ~/.config/agent-queue/config.toml || \
+  cp deploy/config.example.toml ~/.config/agent-queue/config.toml
+```
+
+Open `~/.config/agent-queue/config.toml`. The defaults are **16 GiB and 16 CPUs**.
+Leave at least the configured memory reserve for the host (10% by default)
+and keep the CPU count within the machine's capacity. For example, on a
+16 GiB machine with 8 CPUs, you could start with these values at the top
+of the file.
+
+```toml
+pool_memory = "8G"
+pool_cpus = 4
+```
+
+### 2. Install and check aq
+
+```sh
+just install
+export PATH="$HOME/.local/bin:$PATH"
+aq doctor
+```
+
+The installer starts a systemd user service and installs the agent skills.
+The [installer](docs/guide.md#installation) preserves existing configuration. If you see `FAIL`, check the
+[diagnostics guide](docs/guide.md#diagnostics-aq-doctor). An
+`IO_NOT_DELEGATED` warning means jobs can run but aq cannot measure their disk writes.
+
+### 3. Run your first job
+
+```sh
+id=$(aq submit --client cli --memory 64M --cpus 1 --timeout 1m -- /usr/bin/printf 'Hello from aq!\n')
+aq wait "$id"
+aq logs "$id"
+```
+
+`submit` returns a job ID. `wait` waits for the result and exits with code 0
+on success. `logs` should print `Hello from aq!`. The explicit `--client cli`
+lets you try this without notifying an agent session.
+
+Now switch to your project's directory. If it uses Make, try this example
+with limits that suit your build.
+
+```sh
+id=$(aq submit --name build --memory 4G --cpus 2 --timeout 30m -- make -j2)
+aq status "$id"
+aq wait "$id"
+aq logs "$id" --tail 50
+```
+
+aq runs the command directly, without a shell. The CPU quota limits CPU time.
+Set worker count separately, as with `-j2` above. See [running tasks](docs/guide.md#running-tasks)
+to pass the count via `$AQ_CPUS`.
+
+## Everyday commands
+
+| What you want to do | Command |
+|---|---|
+| See active work and why it is waiting | `aq list` |
+| Inspect one job | `aq status ID` |
+| Read its output | `aq logs ID --tail 50` |
+| Stop a job | `aq cancel ID` |
+| See a snapshot of the machine and pool | `aq top` |
+| Inspect each agent session's memory, swap and idle time | `aq top --sessions` |
+| See what takes up space in `/tmp` | `aq tmp` |
+| Preview orphan cleanup in `/tmp` | `aq tmp clean --orphans --dry-run` |
+| Feed a panel or status bar (JSON) | `aq dashboard` |
+| Summarize the last week | `aq stats --since 7d` |
+| See who wrote to the disk, by source | `aq stats disk` |
+| Find reservations that hold memory they never use | `aq stats reservations` |
+| Learn a command's options | `aq help COMMAND` |
+
+Use `--json` on viewing commands for structured output. If a job fails, start
+with `aq status ID` and `aq logs ID --stream stderr`; the guide explains
+[exit codes](docs/guide.md#watching-and-waiting) and [memory failures](docs/guide.md#oom-and-other-failures).
+
+## Using aq with coding agents
+
+Try asking your agent to do the following.
+
+> Run the full test suite through aq and report the result.
+
+Check `aq list` in another terminal. The installed skills help the
+agent pick limits. Commands it runs directly stay outside the queue.
+
+| Client | Included | How the result arrives by default |
+|---|---|---|
+| Codex | Skill | The daemon sends a message via `codex queue` |
+| Claude Code, OpenClaude, OpenCode, Antigravity | Skill | The agent starts `aq wait ID` in the background |
+| [Pi](docs/guide.md#pi) | Skill and session extension | The agent calls `aq wait ID` when it needs the result |
+| T3 Code | Adapter for sessions hosted in T3 | The daemon sends a message via `t3 thread send` |
+
+Check [notification setup](docs/guide.md#notifications) for message delivery.
+You can also connect [MCP](docs/guide.md#mcp) or enable [reminder hooks](docs/guide.md#hook)
+for Claude Code, OpenClaude and Codex. Hooks leave the decision to the agent.
+[Missing your client?](#contributing)
 
 ## What you get
 
-- **A shared queue with EASY backfill:** tests and builds wait when the pool is full, while smaller jobs can slip ahead without delaying the queue head.
-- **Hard cgroup v2 limits & host guard:** systemd enforces memory, CPU quota, and runtime per job, while a dynamic slice ceiling and PSI pressure gate protect the rest of the workstation.
-- **Less repeated guesswork:** named jobs (`--name`) learn memory and duration percentiles from previous runs.
-- **Room for containers:** reservations (`aq reserve`) account for Docker Compose environments and their nested test jobs (`--within`) together.
-- **Gentler on your SSD:** each job gets a private `$TMPDIR` in RAM (tmpfs, charged to task memory), and `aq stats disk` attributes physical disk writes across jobs, containers, services, and agent sessions.
-- **Stale `/tmp` inventory and safe cleanup:** `aq tmp` tracks who owns `/tmp` entries, `aq tmp clean` removes orphaned dirs safely (verifying all same-UID processes, mount boundaries, and Git state), and `[tmp.auto_clean]` automates cleanup by size threshold and/or cron schedule.
-- **Agent integration:** bundled skills for Claude Code / OpenClaude, Codex, OpenCode, Pi (plus session extension), and Antigravity; push completion delivery for Codex and T3 Code (`t3`); client-wait and MCP stdio support; opt-in reminder hooks; and operator webhooks.
+One Go binary provides the CLI, daemon and MCP server. Each job runs in its
+own systemd unit with cgroup v2 limits. These reduce the risk of running out
+of memory, though the host can still run out.
+
+- **Recurring jobs.** Use a stable `--name` so aq can [estimate memory and duration](docs/guide.md#profiles-and-estimates) from previous runs.
+- **Docker Compose.** Containers run outside task limits. [Reserve capacity](docs/guide.md#reservations) with `aq reserve` and run tests with `--within`.
+- **Memory and disk.** `aq top --sessions` shows memory per session. You can [track disk writes](docs/guide.md#disk-writes) and [configure temporary file cleanup](docs/guide.md#temporary-files-and-session-alerts).
+
+<details>
+<summary>Example output of aq top</summary>
 
 ```text
 $ aq top
@@ -51,145 +163,51 @@ Temp dirs
   /tmp/aq-1000-aq · tmpfs: temp files count as task memory
 ```
 
-Tasks can run concurrently when they fit. aq helps contain resource exhaustion;
-it does not guarantee that a machine can never run out of memory. Containers
-started through Docker live outside a task's limits: use a reservation for them.
+</details>
 
-## Start here
+## Contributing
 
-You need **Linux, systemd 254 or newer, and cgroup v2** with the `memory`, `cpu`,
-and `pids` controllers delegated to your user. Building requires **Go 1.26** and
-[just](https://github.com/casey/just). There is no macOS or Windows backend.
-
-From a checkout of this repository, prepare your configuration:
-
-```sh
-mkdir -p ~/.config/agent-queue
-# Copy only if you do not already have a config.
-test -e ~/.config/agent-queue/config.toml || \
-  cp deploy/config.example.toml ~/.config/agent-queue/config.toml
-```
-
-Edit that file before installing. Set `pool_memory` and `pool_cpus` to suit your
-machine: the defaults are **16 GiB and 16 CPUs**. Memory must leave at least the
-configured host reserve (10% by default), and CPUs cannot exceed the machine's
-CPU count. Choose a smaller pool if you want more room for other work.
-
-Optional: delegate the `io` controller to your user as well, and aq records how
-much each job writes to disk ([how](docs/guide.md#disk-writes)). Without it,
-jobs run normally and the disk figures are simply absent.
-
-```sh
-just install
-export PATH="$HOME/.local/bin:$PATH"
-aq doctor
-```
-
-Installation starts a user service and installs the agent skills. It preserves
-existing configuration. Hooks are opt-in. For custom paths, upgrades, logout
-behavior, or removal, see the [installation guide](docs/guide.md#installation).
-
-Try a small job first:
-
-```sh
-id=$(aq submit --memory 64M --cpus 1 --timeout 1m -- /usr/bin/printf 'Hello from aq!\n')
-aq wait "$id"
-aq logs "$id"
-```
-
-`submit` returns an ID immediately. `wait` waits for the result and exits with
-code 0 on success. `logs` shows the saved output. Then try your project's build
-from its working directory, choosing limits appropriate for it:
-
-```sh
-id=$(aq submit --name build --memory 4G --cpus 2 --timeout 30m -- make -j2)
-aq status "$id"
-aq wait "$id"
-aq logs "$id" --tail 50
-```
-
-The command runs without an implicit shell. CPU quota limits CPU time; it does
-not choose your build's worker count. Set that explicitly, as with `-j2` above.
-For shell expansion and `$AQ_CPUS`, see [running tasks](docs/guide.md#running-tasks).
-
-## Everyday commands
-
-| What you want to do | Command |
-|---|---|
-| See active work and why it is waiting | `aq list` |
-| Inspect one job | `aq status ID` |
-| Read its output | `aq logs ID --tail 50` |
-| Stop a job | `aq cancel ID` |
-| See a snapshot of the machine and pool | `aq top` |
-| Inspect each agent session's memory, swap and idle time | `aq top --sessions` |
-| Inspect the latest /tmp inventory | `aq tmp [--all] [--json] [--rescan]` |
-| Clean orphaned or selected /tmp entries | `aq tmp clean --orphans [--dry-run] [--force-git] [--yes]` |
-| Feed a panel or status bar (JSON) | `aq dashboard` |
-| Summarize the last week | `aq stats --since 7d` |
-| See who wrote to the disk, by source | `aq stats disk` |
-| Find reservations that hold memory they never use | `aq stats reservations` |
-| Learn a command's options | `aq help COMMAND` |
-
-Use `--json` on viewing commands for structured output. If a job fails, start
-with `aq status ID` and `aq logs ID --stream stderr`; the guide explains
-[exit codes](docs/guide.md#watching-and-waiting) and [memory failures](docs/guide.md#oom-and-other-failures).
-
-## Using aq with coding agents
-
-`just install` installs the same skill for Claude Code and OpenClaude (into
-`~/.claude/skills` and `~/.openclaude/skills`), a separate skill for Codex,
-one for OpenCode (into `~/.config/opencode/skills`), one for Pi
-(into `~/.pi/agent/skills`) and one for Antigravity (into
-`~/.gemini/config/skills`). The installer also supplies the
-[Pi session extension](docs/guide.md#pi). Default notification adapters cover
-push delivery for **Codex** and **T3 Code (`t3`)**, and `client-wait` delivery
-for Claude Code, OpenClaude, OpenCode, Pi, and Antigravity. The skills explain
-when to queue a job, when to reserve resources for a container environment, and
-how to collect results. The installer never edits an existing config: when it
-lacks an entry for OpenCode, Pi, Antigravity, or T3 Code, it prints a hint
-instead. Optional hooks remind an agent when it starts heavy work outside aq;
-they do not block commands. aq ships reminder hooks for Claude Code, OpenClaude
-and Codex.
-
-Follow the [notification setup](docs/guide.md#notifications) for completion delivery,
-and the [MCP](docs/guide.md#mcp) and [hook](docs/guide.md#hook) sections if you use them.
-A daemon restart preserves running jobs, and `aq wait` reconnects on its own.
+If your client is missing, you can start with the CLI or MCP.
+[Open an issue](https://github.com/creatorofuniverses/agent-queue/issues/new)
+describing how the client runs commands, identifies a session and receives
+results. A working configuration, a skill or a fix for a confusing step is
+welcome. See [Adding an agent client](CONTRIBUTING.md#adding-an-agent-client)
+for a sample adapter and ways to test it.
 
 ## Why aq cares about your SSD
+
+<details>
+<summary>How temporary files affect disk writes</summary>
 
 On my workstation, a dozen coding agents running full test suites
 around the clock wrote **1.2 TB to the NVMe drive in five hours**. The drive
 reported 16% wear after 28 TB written: at that rate it would have reached its
 rated life in about a month.
 
-The data itself was small. What wore the drive were **small forced writes**:
-every `fsync` and every file created or deleted makes the filesystem write data
-and journal blocks right away, instead of batching them in memory. Test suites
-are full of both: test databases that commit with `fsync`, a database reset
-before every test, and `pytest` temp directories with tens of thousands of
-files per run. One person running tests a few times a day never notices this.
-Many agents re-running everything in parallel turn a desktop into a CI farm on
-consumer hardware.
+Much of the load came from small writes. Test databases call `fsync`
+frequently, and pytest can create and delete tens of thousands of temporary
+files per run. Several agents repeating this around the clock put a CI
+server's workload on a consumer SSD.
 
-So aq now:
+Here's how aq helps.
 
-- gives each job a private temp directory in RAM (`/tmp`, when it is tmpfs),
-  where `fsync` costs nothing, and deletes it when the job ends. The pages count
-  toward the job's `--memory`, and a full `/tmp` holds the queue instead of
-  failing tests ([details](docs/guide.md#temp-files-live-in-ram-and-count-as-task-memory));
-- records the bytes each job wrote to disk and lists the heaviest writers in
-  `aq stats` ([details](docs/guide.md#disk-writes));
-- shows what the whole host wrote to disk, by source (aq, docker projects,
-  system services, agent sessions), and sends a notification when the host
-  writes heavily, so you can stop it while it is still running.
+- Each task gets a private `$TMPDIR`. When `/tmp` is tmpfs, files there
+  [count against task memory](docs/guide.md#temp-files-live-in-ram-and-count-as-task-memory)
+  by default. aq removes the directory when the task ends.
+- With the `io` controller delegated, [`aq stats disk`](docs/guide.md#disk-writes)
+  shows writes by task, Docker project, service and agent session.
+- For sustained heavy writes, aq can [alert the operator](docs/guide.md#disk-write-alarm)
+  through a configured webhook.
 
-If you run many agents on one machine, also: keep `TMPDIR` and pytest
-`--basetemp` in tmpfs rather than moving them to disk when `/tmp` fills up
-(raise the tmpfs inode limit instead); run test databases with `fsync=off`
-(PostgreSQL) or `PRAGMA synchronous=OFF` (SQLite); and check your drive's wear
-now and then with `smartctl -A`.
+For disposable test databases only, you can trade durability for fewer writes.
+Keep durability settings enabled for any data you need to recover.
+
+</details>
 
 ## Results on a real workstation
+
+<details>
+<summary>Six days of use, 1,061 tasks and 263 reservations</summary>
 
 Six days of everyday use, 28 October to 3 November 2026, on the workstation
 from the SSD story above: an Intel Core i9-13900H (14 cores, 20 threads),
@@ -216,8 +234,10 @@ In short: no host-wide OOM kill, and every job ended with a recorded outcome.
 aq does not reach the work agents run around it, and most of the disk wear in
 this period came from there.
 
-`aq stats --since 7d` and `aq stats export --since 7d --format jsonl` give the
-same figures for your own machine.
+`aq stats --since 7d` and `aq stats export --since 7d --format jsonl` show your
+own history. Check the kernel log separately for host OOM events.
+
+</details>
 
 ## Read more
 
@@ -228,4 +248,4 @@ same figures for your own machine.
 - [Security](SECURITY.md): trust model, `/tmp` safety invariants, and vulnerability reporting.
 - [Contributing](CONTRIBUTING.md): development setup, tests, and bug reports.
 
-Contributions and documentation fixes are welcome. Licensed under [MIT](LICENSE).
+Licensed under [MIT](LICENSE).
