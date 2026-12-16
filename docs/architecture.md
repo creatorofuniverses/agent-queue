@@ -485,6 +485,12 @@ Some operational limits matter when debugging:
 | `internal/hook` | PreToolUse reminder and hit counter |
 | `internal/profile` | usable runs, histogram, percentile estimates, name validation |
 | `internal/stats` | pure summaries for `aq stats` |
+| `internal/agentsess` | coding-agent session discovery, memory/swap attribution, and idle time |
+| `internal/diskacct` | host-wide physical disk-write attribution and high-write rate alarm |
+| `internal/levelalarm` | sustained-window and consecutive-pass alert episodes |
+| `internal/tmpscan` | `/tmp` inventory, process/mount attribution, and orphan classification |
+| `internal/tmpclean` | safe `/tmp` cleanup planning, Git checks, and mount-safe `os.Root` removal |
+| `internal/cron` | zero-dependency 5-field cron parser and DST-safe scheduler |
 | `internal/model` | items, states, reasons, priorities, events |
 | `internal/config` | loading, defaults, validation, paths |
 | `internal/units` | sizes and durations |

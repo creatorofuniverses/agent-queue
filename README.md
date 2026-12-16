@@ -1,29 +1,55 @@
 English · [Русский](README.ru.md)
 
-# aq — give heavy tasks room to run
+# aq — local resource broker and host guard for coding agents
+
+[![CI](https://github.com/creatorofuniverses/agent-queue/actions/workflows/ci.yml/badge.svg)](https://github.com/creatorofuniverses/agent-queue/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Platform: Linux](https://img.shields.io/badge/platform-Linux%20(systemd%20%2B%20cgroup%20v2)-informational)](docs/guide.md#installation)
 
 ![Agents and you send heavy commands to aq; it queues them and runs them on one Linux machine within its memory and CPU](docs/assets/aq-header.png)
 
-Running tests in one terminal, building in another, and letting a couple of coding
-agents work alongside you? They all share the same RAM and CPUs. Starting every
-heavy command at once can turn a useful workstation into a machine that barely responds.
+Running tests in one terminal, building in another, and letting a handful of
+coding agents work alongside you? They all share the same RAM, CPUs, NVMe drive,
+and `/tmp`. Starting every heavy command at once can freeze the workstation,
+trigger host-wide OOM kills, fill `/tmp`, or burn through SSD write endurance.
 
-**aq gives those commands a shared queue and resource limits.** Submit a job with
-a memory budget, a CPU allocation, and a timeout. aq starts it when resources are
-available, saves its output, and keeps its result for you to inspect.
-
-It is a local Linux utility for people and coding agents working under the same
-user account. One binary provides the CLI, background service, and MCP server.
+**aq is a local resource broker and host guard for Linux.** Submit heavy jobs
+with a memory budget, CPU allocation, and timeout; reserve capacity for Docker
+Compose stands; monitor agent sessions, disk writes, and `/tmp` usage; and
+clean stale temporary files manually or on a schedule. One static Go binary
+provides the CLI, `systemd --user` daemon, and stdio MCP server.
 
 ## What you get
 
-- **A shared queue:** tests and builds wait when the pool is full.
-- **Limits on each job:** systemd and cgroup v2 enforce memory, CPU quota, and runtime.
-- **Less repeated guesswork:** named jobs can learn memory and duration estimates from previous runs.
-- **Room for containers:** reservations account for Docker environments and their test jobs together.
-- **Results you can come back to:** logs, exit reasons, memory peaks, and queue statistics.
-- **Gentler on your SSD:** each job's temp files live in RAM and count toward its memory, and each job records how much it wrote to disk, so a suite that wears the drive shows up in `aq stats`.
-- **Agent integration:** bundled agent skills (one shared by Claude Code and OpenClaude, one each for Codex, OpenCode, Pi and Antigravity), optional reminder hooks, and completion delivery.
+- **A shared queue with EASY backfill:** tests and builds wait when the pool is full, while smaller jobs can slip ahead without delaying the queue head.
+- **Hard cgroup v2 limits & host guard:** systemd enforces memory, CPU quota, and runtime per job, while a dynamic slice ceiling and PSI pressure gate protect the rest of the workstation.
+- **Less repeated guesswork:** named jobs (`--name`) learn memory and duration percentiles from previous runs.
+- **Room for containers:** reservations (`aq reserve`) account for Docker Compose environments and their nested test jobs (`--within`) together.
+- **Gentler on your SSD:** each job gets a private `$TMPDIR` in RAM (tmpfs, charged to task memory), and `aq stats disk` attributes physical disk writes across jobs, containers, services, and agent sessions.
+- **Stale `/tmp` inventory and safe cleanup:** `aq tmp` tracks who owns `/tmp` entries, `aq tmp clean` removes orphaned dirs safely (verifying all same-UID processes, mount boundaries, and Git state), and `[tmp.auto_clean]` automates cleanup by size threshold and/or cron schedule.
+- **Agent integration:** bundled skills for Claude Code / OpenClaude, Codex, OpenCode, Pi (plus session extension), and Antigravity; push completion delivery for Codex and T3 Code (`t3`); client-wait and MCP stdio support; opt-in reminder hooks; and operator webhooks.
+
+```text
+$ aq top
+Host memory
+  ██████████░░░░░░░░░░░░░░░░░░░░ 10.0 GiB used of 31.1 GiB · 21.0 GiB available
+  swap 2.3 GiB · pressure (PSI full avg10) 0.00
+
+Who uses it
+  claude (1)     █░░░░░░░░░░░░░░░░░░░░░░░ 312 MiB
+  codex (2)      ██░░░░░░░░░░░░░░░░░░░░░░ 684 MiB
+  opencode (1)   █░░░░░░░░░░░░░░░░░░░░░░░ 520 MiB
+  docker         ██░░░░░░░░░░░░░░░░░░░░░░ 890 MiB
+  aq tasks       ████████░░░░░░░░░░░░░░░░ 4.2 GiB
+
+aq commitments
+  memory         ██████░░░░░░░░░░░░░░░░░░ 6.0 GiB / 27.0 GiB pool
+  cpus           ████░░░░░░░░░░░░░░░░░░░░ 4 / 16 cpus
+
+Temp dirs
+  space          ███████░░░░░░░░░░░░░░░░░ 4.7 GiB used of 15.5 GiB · orphans 1.8 GiB
+  /tmp/aq-1000-aq · tmpfs: temp files count as task memory
+```
 
 Tasks can run concurrently when they fit. aq helps contain resource exhaustion;
 it does not guarantee that a machine can never run out of memory. Containers
@@ -115,12 +141,15 @@ with `aq status ID` and `aq logs ID --stream stderr`; the guide explains
 one for OpenCode (into `~/.config/opencode/skills`), one for Pi
 (into `~/.pi/agent/skills`) and one for Antigravity (into
 `~/.gemini/config/skills`). The installer also supplies the
-[Pi session extension](docs/guide.md#pi). The skills explain when to
-queue a job, when to reserve resources for a container environment, and how to
-collect results. The installer never edits an existing config: when it lacks an
-entry for OpenCode, Pi or Antigravity, it prints a hint instead. Optional hooks remind an agent
-when it starts heavy work outside aq; they do not block commands. aq ships reminder
-hooks for Claude Code, OpenClaude and Codex.
+[Pi session extension](docs/guide.md#pi). Default notification adapters cover
+push delivery for **Codex** and **T3 Code (`t3`)**, and `client-wait` delivery
+for Claude Code, OpenClaude, OpenCode, Pi, and Antigravity. The skills explain
+when to queue a job, when to reserve resources for a container environment, and
+how to collect results. The installer never edits an existing config: when it
+lacks an entry for OpenCode, Pi, Antigravity, or T3 Code, it prints a hint
+instead. Optional hooks remind an agent when it starts heavy work outside aq;
+they do not block commands. aq ships reminder hooks for Claude Code, OpenClaude
+and Codex.
 
 Follow the [notification setup](docs/guide.md#notifications) for completion delivery,
 and the [MCP](docs/guide.md#mcp) and [hook](docs/guide.md#hook) sections if you use them.
@@ -192,9 +221,11 @@ same figures for your own machine.
 
 ## Read more
 
-- [User guide](docs/guide.md): installation, profiles, reservations, notifications, troubleshooting, and retention.
-- [Example configuration](deploy/config.example.toml): settings and their defaults.
+- [User guide](docs/guide.md): installation, profiles, reservations, notifications, `/tmp` cleanup, troubleshooting, and retention.
+- [Example configuration](deploy/config.example.toml): settings and their defaults (including `[tmp.auto_clean]`).
 - [Architecture](docs/architecture.md): scheduling, isolation, recovery, and known limitations.
+- [Changelog](CHANGELOG.md): summary of capabilities and releases.
+- [Security](SECURITY.md): trust model, `/tmp` safety invariants, and vulnerability reporting.
 - [Contributing](CONTRIBUTING.md): development setup, tests, and bug reports.
 
 Contributions and documentation fixes are welcome. Licensed under [MIT](LICENSE).
