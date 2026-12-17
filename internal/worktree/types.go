@@ -147,6 +147,8 @@ type Removed struct {
 	Branch        string `json:"branch,omitempty"`
 	BranchDeleted bool   `json:"branch_deleted,omitempty"`
 	Pruned        bool   `json:"pruned,omitempty"`
+	Bytes         uint64 `json:"bytes,omitempty"`
+	Sized         bool   `json:"sized,omitempty"`
 }
 
 type PartialFailure struct {
@@ -162,6 +164,8 @@ type Result struct {
 	Removed         []Removed        `json:"removed"`
 	Skipped         []Skipped        `json:"skipped"`
 	PartialFailures []PartialFailure `json:"partial_failures"`
+	FreedBytes      uint64           `json:"freed_bytes,omitempty"`
+	Sized           bool             `json:"sized,omitempty"`
 }
 
 func array[T any](items []T) []T {

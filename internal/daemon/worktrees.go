@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/creatorofuniverses/agent-queue/internal/units"
 	"github.com/creatorofuniverses/agent-queue/internal/worktree"
 )
 
@@ -152,7 +153,7 @@ func (d *server) worktreesCleanPlan(ctx context.Context, req worktree.PlanReques
 	if !req.Stale && !req.Prunable && len(req.Paths) == 0 {
 		return worktree.Plan{}, badRequest("select worktrees by path, --stale, or --prunable")
 	}
-	opts := d.worktreeScanOpts(req.Repo, req.Paths, req.Stale || req.Prunable, true, false, req.Repo == "")
+	opts := d.worktreeScanOpts(req.Repo, req.Paths, req.Stale || req.Prunable, true, true, req.Repo == "")
 	report, err := d.scanWorktrees(ctx, opts)
 	if err != nil {
 		return worktree.Plan{}, err
@@ -172,7 +173,12 @@ func (d *server) worktreesClean(ctx context.Context, req worktree.ExecuteRequest
 		at := time.Now()
 		d.wtCache.invalidate()
 		d.invalidateTmpReport(at)
-		slog.Info("worktrees clean", "removed", len(res.Removed), "skipped", len(res.Skipped), "partial_failures", len(res.PartialFailures))
+		slog.Info("worktrees clean",
+			"removed", len(res.Removed),
+			"skipped", len(res.Skipped),
+			"partial_failures", len(res.PartialFailures),
+			"freed", units.FormatSize(res.FreedBytes),
+		)
 		if len(res.PartialFailures) > 0 {
 			slog.Warn("worktrees clean partially failed", "targets", res.PartialFailures)
 		}

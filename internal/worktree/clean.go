@@ -183,7 +183,7 @@ func Execute(ctx context.Context, opts ScanOptions, req ExecuteRequest) (Result,
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
-	opts.StrictProc, opts.MeasureSize = true, false
+	opts.StrictProc, opts.MeasureSize = true, true
 	if _, err := tmpscan.MountPoints(opts.ProcRoot, "/"); err != nil {
 		return result, err
 	}
@@ -236,9 +236,16 @@ func Execute(ctx context.Context, opts ScanOptions, req ExecuteRequest) (Result,
 			})
 			continue
 		}
-		removed := Removed{Path: current.Path, Repo: current.Repo, Branch: current.Branch, Pruned: target.Dev == 0}
+		removed := Removed{
+			Path: current.Path, Repo: current.Repo, Branch: current.Branch,
+			Pruned: target.Dev == 0, Bytes: current.Bytes, Sized: current.Sized,
+		}
 		if target.DeleteBranch {
 			removed.BranchDeleted = deleteMergedBranch(ctx, target)
+		}
+		if current.Sized {
+			result.FreedBytes += current.Bytes
+			result.Sized = true
 		}
 		result.Removed = append(result.Removed, removed)
 	}

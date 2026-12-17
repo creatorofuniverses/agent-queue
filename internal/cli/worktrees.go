@@ -311,6 +311,8 @@ func cmdWorktreesClean(c *cmdCtx, args []string) error {
 		result.Removed = append(result.Removed, reply.Removed...)
 		result.Skipped = append(result.Skipped, reply.Skipped...)
 		result.PartialFailures = append(result.PartialFailures, reply.PartialFailures...)
+		result.FreedBytes += reply.FreedBytes
+		result.Sized = result.Sized || reply.Sized
 	}
 	if *asJSON {
 		if printErr := printJSON(c, result); printErr != nil && err == nil {
@@ -426,6 +428,9 @@ func printWorktreeCleanResult(c *cmdCtx, result worktree.Result, all, force bool
 		}
 	}
 	fmt.Fprintf(c.stdout, "removed %d, pruned %d, deleted branches %d", len(result.Removed)-pruned, pruned, branches)
+	if result.Sized || result.FreedBytes > 0 {
+		fmt.Fprintf(c.stdout, ", freed %s", size(result.FreedBytes))
+	}
 	if len(result.Skipped) > 0 {
 		fmt.Fprintf(c.stdout, "; skipped %d", len(result.Skipped))
 	}

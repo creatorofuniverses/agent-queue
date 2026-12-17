@@ -1549,6 +1549,9 @@ func TestExecuteRemovesReadOnlyOwnedDirectoriesWithoutTouchingSymlinkTargets(t *
 	if len(res.Removed) != 1 || len(res.PartialFailures) != 0 || len(res.Skipped) != 0 {
 		t.Fatalf("expected clean removal of read-only owned dirs, got %+v", res)
 	}
+	if !res.Sized || res.FreedBytes == 0 || !res.Removed[0].Sized || res.Removed[0].Bytes != res.FreedBytes {
+		t.Fatalf("expected freed bytes reported for removed worktree, got %+v", res)
+	}
 	if mightExist(wt) {
 		t.Fatal("worktree directory still exists after removal")
 	}

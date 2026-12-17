@@ -320,8 +320,8 @@ func TestWorktreesCleanRPC(t *testing.T) {
 	d.storeTmpReport(tmpscan.Report{At: time.Now()})
 	res := worktreeRPC[worktree.Result](t, d, "worktrees_clean", worktree.ExecuteRequest{Targets: p.Targets})
 	if len(res.Removed) != 1 || res.Removed[0].Path != path || res.Removed[0].BranchDeleted ||
-		len(res.Skipped) != 0 || len(res.PartialFailures) != 0 {
-		t.Fatalf("expected worktree removed with branch preserved, got %+v", res)
+		len(res.Skipped) != 0 || len(res.PartialFailures) != 0 || !res.Sized || res.FreedBytes == 0 || !p.Sized || p.TotalBytes == 0 {
+		t.Fatalf("expected worktree removed with freed space reported, plan=%+v res=%+v", p, res)
 	}
 	worktreeTestGit(t, repo, "show-ref", "--verify", "refs/heads/feature")
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {

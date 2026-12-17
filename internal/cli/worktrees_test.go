@@ -175,8 +175,10 @@ func TestWorktreesCleanPreviewAndConfirm(t *testing.T) {
 				return nil, fmt.Errorf("targets differ from plan: %+v", req.Targets)
 			}
 			return worktree.Result{
-				Removed: []worktree.Removed{{Path: "/wt/old", BranchDeleted: true}, {Path: "/wt/missing", Pruned: true}},
-				Skipped: []worktree.Skipped{{Path: "/wt/changed", State: worktree.StateInUse, Reason: "now active"}},
+				Removed:    []worktree.Removed{{Path: "/wt/old", BranchDeleted: true, Bytes: 2 << 20, Sized: true}, {Path: "/wt/missing", Pruned: true}},
+				Skipped:    []worktree.Skipped{{Path: "/wt/changed", State: worktree.StateInUse, Reason: "now active"}},
+				FreedBytes: 2 << 20,
+				Sized:      true,
 			}, nil
 		default:
 			return nil, fmt.Errorf("unexpected op %s", op)
@@ -213,12 +215,12 @@ func TestWorktreesCleanPreviewAndConfirm(t *testing.T) {
 		t.Fatal("dry run or abort executed cleanup")
 	}
 	code, out, stderr = h.runWithInput("y\n", "worktrees", "clean", "--stale")
-	requireWorktreeOutput(t, code, out, stderr, 0, notice, "[y/N]", "removed 1, pruned 1, deleted branches 1; skipped 2", "/wt/dirty", "/wt/changed")
+	requireWorktreeOutput(t, code, out, stderr, 0, notice, "[y/N]", "removed 1, pruned 1, deleted branches 1, freed 2 MiB; skipped 2", "/wt/dirty", "/wt/changed")
 	code, out, stderr = h.run("wt", "clean", "--stale", "--yes", "--json")
 	requireWorktreeOutput(t, code, out, stderr, 0)
 	var res worktree.Result
 	decodeWorktreeJSON(t, out, &res)
-	if execCalls.Load() != 2 || len(res.Removed) != 2 || len(res.Skipped) != 2 || res.PartialFailures == nil {
+	if execCalls.Load() != 2 || len(res.Removed) != 2 || len(res.Skipped) != 2 || res.PartialFailures == nil || res.FreedBytes != 2<<20 || !res.Sized {
 		t.Fatalf("confirmed cleanup: %d calls, result %+v", execCalls.Load(), res)
 	}
 }
@@ -314,9 +316,11 @@ func TestWorktreesCleanBatchesAndPartialFailures(t *testing.T) {
 			}
 			n := batchCount.Add(1)
 			return worktree.Result{
-				Removed:         []worktree.Removed{{Path: fmt.Sprintf("/removed/%d", n)}},
+				Removed:         []worktree.Removed{{Path: fmt.Sprintf("/removed/%d", n), Bytes: 1 << 20, Sized: true}},
 				Skipped:         []worktree.Skipped{{Path: fmt.Sprintf("/skipped/%d", n), Reason: "changed"}},
 				PartialFailures: []worktree.PartialFailure{{Path: fmt.Sprintf("/partial/%d", n), Error: "Git removal failed", AdminExists: true}},
+				FreedBytes:      1 << 20,
+				Sized:           true,
 			}, nil
 		default:
 			return nil, fmt.Errorf("unexpected op %s", op)
@@ -328,7 +332,8 @@ func TestWorktreesCleanBatchesAndPartialFailures(t *testing.T) {
 	decodeWorktreeJSON(t, out, &result)
 	batches := int(batchCount.Load())
 	if batches < 2 || int(targetCount.Load()) != len(plan.Targets) || len(result.Removed) != batches ||
-		len(result.Skipped) != batches+1 || result.Skipped[0].Path != "/wt/unplanned" || len(result.PartialFailures) != batches {
+		len(result.Skipped) != batches+1 || result.Skipped[0].Path != "/wt/unplanned" || len(result.PartialFailures) != batches ||
+		!result.Sized || result.FreedBytes != uint64(batches)*(1<<20) {
 		t.Fatalf("executed %d targets in %d batches, result %+v", targetCount.Load(), batches, result)
 	}
 }
