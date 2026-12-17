@@ -681,8 +681,8 @@ are always protected. For missing paths outside a complete scan, pass
 **Removing a worktree deletes its entire directory, including Git-ignored
 files** such as `.env`, local databases and build caches. Every cleanup
 preview includes that notice and marks targets selected for branch deletion.
-Use `--dry-run` to review the plan. A live run asks for confirmation unless
-you pass `--yes`. With `--json`, supply either `--dry-run` or `--yes`.
+Use `--dry-run` to review the plan and estimated disk space. A live run asks for confirmation unless
+you pass `--yes`, and reports how much space was freed when cleanup completes. With `--json`, supply either `--dry-run` or `--yes`.
 aq checks each target again immediately before removal and skips it if the
 checks or plan identity no longer match. A partially failed removal is
 reported separately and produces a nonzero exit status.

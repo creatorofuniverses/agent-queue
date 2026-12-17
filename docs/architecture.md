@@ -470,9 +470,14 @@ inspection, even with force.
 
 Execution holds the cancellation-aware `cleanMu` shared with manual and
 automatic `/tmp` cleanup. Immediately before each removal it checks ownership,
-device and inode, registration, consumer evidence, tree structure, and the
-planned branch, HEAD, activity and safety signals. It invokes targeted
-`git worktree remove` for both present and verified-missing targets. Optional
+device and inode, registration, consumer evidence, tree structure (also
+recording reclaimed bytes), and the planned branch, HEAD, activity and safety
+signals. For existing worktrees it adds owner write permission (`u+w`) to owned
+read-only directories via descriptor-relative `openat` (`O_NOFOLLOW`,
+`O_DIRECTORY`) and `fchmod` without crossing mount boundaries so `git worktree
+remove` does not fail on trees such as Go module caches or `0500` artifact
+bundles. It invokes targeted `git worktree remove` for both present and
+verified-missing targets. Optional
 branch deletion uses `git branch -d` only after successful worktree removal and
 renewed integration ancestry and checkout checks. Removals and partial
 failures in worktree cleanup invalidate both `wtCache` and `tmpCache`.
