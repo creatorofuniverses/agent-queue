@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -232,14 +233,43 @@ func readMetadata(ctx context.Context, common string, entries, candidates []regi
 	}
 	refs, protected, err := integrationRefs(ctx, common)
 	m.policy.protected = protected
-	for _, head := range heads {
-		if ctx.Err() != nil {
-			break
-		}
-		if err != nil {
+	if err != nil {
+		for _, head := range heads {
 			m.reach[head] = reachability{err: err}
-		} else {
-			m.reach[head] = readReachability(ctx, common, head, refs)
+		}
+	} else if len(heads) > 0 {
+		results := make([]reachability, len(heads))
+		computed := make([]bool, len(heads))
+		var wg sync.WaitGroup
+		jobs := make(chan int)
+		for range min(scanWorkers(), len(heads)) {
+			wg.Go(func() {
+				for i := range jobs {
+					results[i] = readReachability(ctx, common, heads[i], refs)
+					computed[i] = true
+				}
+			})
+		}
+	dispatch:
+		for i := range heads {
+			select {
+			case <-ctx.Done():
+				break dispatch
+			case jobs <- i:
+			}
+		}
+		close(jobs)
+		wg.Wait()
+		for i, head := range heads {
+			if !computed[i] {
+				reachErr := ctx.Err()
+				if reachErr == nil {
+					reachErr = context.DeadlineExceeded
+				}
+				m.reach[head] = reachability{err: reachErr}
+				continue
+			}
+			m.reach[head] = results[i]
 		}
 	}
 	readStashes(ctx, common, &m)

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -27,14 +28,18 @@ func (opts *ScanOptions) defaults() {
 		opts.StaleAfter = 7 * 24 * time.Hour
 	}
 	if opts.ScanBudget <= 0 {
-		opts.ScanBudget = 30 * time.Second
+		opts.ScanBudget = 60 * time.Second
 		if opts.MeasureSize {
-			opts.ScanBudget = time.Minute
+			opts.ScanBudget = 2 * time.Minute
 		}
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
+}
+
+func scanWorkers() int {
+	return min(max(runtime.GOMAXPROCS(0), 4), 16)
 }
 
 func (r *Report) incomplete(reason string) {
@@ -55,7 +60,7 @@ func scan(parent context.Context, opts ScanOptions, onlyPath string, scope *repo
 		Sized: opts.MeasureSize, home: opts.Home, repositories: map[string]branchPolicy{}}
 	ctx, cancel := context.WithTimeout(parent, opts.ScanBudget)
 	defer cancel()
-	err := scanRepos(ctx, opts, onlyPath, scope, &report)
+	err := scanRepos(parent, ctx, opts, onlyPath, scope, &report)
 	switch {
 	case parent.Err() != nil:
 		report.incomplete("scan cancelled")
@@ -69,7 +74,7 @@ func scan(parent context.Context, opts ScanOptions, onlyPath string, scope *repo
 	}
 }
 
-func scanRepos(ctx context.Context, opts ScanOptions, onlyPath string, scope *repository, report *Report) error {
+func scanRepos(parent, ctx context.Context, opts ScanOptions, onlyPath string, scope *repository, report *Report) error {
 	var repos []repository
 	if scope != nil {
 		repos = []repository{*scope}
@@ -130,12 +135,22 @@ func scanRepos(ctx context.Context, opts ScanOptions, onlyPath string, scope *re
 		})
 		report.Items = append(report.Items, items...)
 	}
+	consumerCtx := ctx
+	var cancelConsumers context.CancelFunc
 	if err := ctx.Err(); err != nil {
-		return err
+		// Strict scans (clean planning/execution) fail closed on budget expiry.
+		// Read-only inventory still tags already-scanned worktrees with live
+		// consumers using a short bounded reserve so a partial timeout does not
+		// hide real states behind "unknown".
+		if opts.StrictProc || parent.Err() != nil || len(report.Items) == 0 {
+			return err
+		}
+		consumerCtx, cancelConsumers = context.WithTimeout(parent, 5*time.Second)
+		defer cancelConsumers()
 	}
 	// Read consumer evidence after Git and structural inspection so verification
 	// sees processes, mounts and aq tasks started during the walk.
-	c, err := readConsumers(ctx, opts)
+	c, err := readConsumers(consumerCtx, opts)
 	if err != nil {
 		report.incomplete("consumer inspection failed")
 		return err
@@ -161,7 +176,7 @@ func scanRepos(ctx context.Context, opts ScanOptions, onlyPath string, scope *re
 		}
 		return strings.Compare(a.CommonDir, b.CommonDir)
 	})
-	return nil
+	return ctx.Err()
 }
 
 type inspection struct {
@@ -177,7 +192,7 @@ func scanItems(ctx context.Context, entries []registryEntry, inspect inspection)
 	items := make([]Item, len(entries))
 	var workers sync.WaitGroup
 	jobs := make(chan int)
-	for range min(4, len(entries)) {
+	for range min(scanWorkers(), len(entries)) {
 		workers.Go(func() {
 			for i := range jobs {
 				items[i] = inspect.item(ctx, entries[i].Item)

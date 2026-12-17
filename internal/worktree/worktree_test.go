@@ -1450,3 +1450,48 @@ func TestScanTimeoutBeforeConsumersBlocksExplicitPlan(t *testing.T) {
 		t.Fatalf("timed-out scan authorized explicit target without consumer check: %+v", p)
 	}
 }
+
+func TestInventoryTimeoutPreservesScannedStates(t *testing.T) {
+	f1 := newFixture(t)
+	wt1 := f1.add("wt1", "feature/fast")
+	f2 := newFixture(t)
+	wt2 := f2.add("wt2", "feature/slow")
+
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapper := filepath.Join(f1.root, "bin", "git")
+	// Make the second repo's worktree status stall past the scan budget while
+	// the first repo finishes cleanly.
+	f1.write(wrapper, fmt.Sprintf(`#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = %q ]; then
+    sleep 5
+    break
+  fi
+done
+exec %q "$@"
+`, wt2, realGit))
+	if err := os.Chmod(wrapper, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Dir(wrapper)+":"+os.Getenv("PATH"))
+
+	opts := ScanOptions{
+		Home:       f1.root,
+		ProcRoot:   f1.proc,
+		SeedPaths:  []string{f1.repo, f2.repo},
+		StrictProc: false,
+		ScanBudget: 350 * time.Millisecond,
+		Now:        func() time.Time { return time.Now().Add(14 * 24 * time.Hour) },
+	}
+	r, err := Scan(t.Context(), opts)
+	if err != nil || r.Complete || r.IncompleteReason != "scan budget exceeded" {
+		t.Fatalf("expected incomplete budget report, got %+v, %v", r, err)
+	}
+	itemAt(t, r, wt1, StateStale)
+	if r.StaleCount != 1 {
+		t.Fatalf("expected stale count 1 for scanned item, got %+v", r)
+	}
+}
