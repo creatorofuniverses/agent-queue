@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -145,4 +146,84 @@ func nestedBare(dir, head string) (bool, error) {
 		return false, err
 	}
 	return validBareHead(content), nil
+}
+
+// makeDirsWritable adds owner write permission to owned read-only directories
+// inside a verified worktree so git worktree remove does not fail on trees such
+// as Go module caches or 0500 artifact bundles. It walks relative to open
+// directory descriptors (openat + O_NOFOLLOW + O_DIRECTORY) and uses fchmod on
+// verified descriptors, never following symlinks or crossing mount boundaries.
+func makeDirsWritable(ctx context.Context, root string, dev, ino uint64, mounts map[string]bool) error {
+	ctx, cancel := context.WithTimeout(ctx, structureBudget)
+	defer cancel()
+	if hasMount(root, mounts) {
+		return errMount
+	}
+	f, err := os.OpenFile(root, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	st := info.Sys().(*syscall.Stat_t)
+	if !info.IsDir() || !owned(info) || uint64(st.Dev) != dev || uint64(st.Ino) != ino {
+		return errors.New("worktree directory identity changed")
+	}
+	var count int
+	return walkWritable(ctx, f, root, info, dev, mounts, 0, &count)
+}
+
+func walkWritable(ctx context.Context, dir *os.File, path string, info fs.FileInfo, dev uint64, mounts map[string]bool, depth int, count *int) error {
+	*count = *count + 1
+	if ctx.Err() != nil || depth > 256 || *count > 1_000_000 {
+		return errStructure
+	}
+	st := info.Sys().(*syscall.Stat_t)
+	if uint64(st.Dev) != dev || mounts[path] {
+		return errMount
+	}
+	if !owned(info) {
+		return errStructure
+	}
+	if perm := info.Mode().Perm(); perm&0o200 == 0 {
+		if err := dir.Chmod(perm | 0o200); err != nil {
+			return err
+		}
+	}
+	for {
+		names, readErr := dir.Readdirnames(128)
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			return errStructure
+		}
+		for _, name := range names {
+			if ctx.Err() != nil {
+				return errStructure
+			}
+			childPath := filepath.Join(path, name)
+			fd, err := syscall.Openat(int(dir.Fd()), name, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0)
+			if err != nil {
+				if errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENOENT) {
+					continue
+				}
+				return err
+			}
+			child := os.NewFile(uintptr(fd), childPath)
+			childInfo, statErr := child.Stat()
+			if statErr != nil {
+				child.Close()
+				return statErr
+			}
+			err = walkWritable(ctx, child, childPath, childInfo, dev, mounts, depth+1, count)
+			child.Close()
+			if err != nil {
+				return err
+			}
+		}
+		if errors.Is(readErr, io.EOF) {
+			return nil
+		}
+	}
 }

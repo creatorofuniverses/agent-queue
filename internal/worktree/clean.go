@@ -191,7 +191,7 @@ func Execute(ctx context.Context, opts ScanOptions, req ExecuteRequest) (Result,
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		current, err := verifyTarget(ctx, opts, target)
+		current, mounts, err := verifyTarget(ctx, opts, target)
 		if err != nil {
 			if ctx.Err() != nil {
 				return result, ctx.Err()
@@ -206,6 +206,15 @@ func Execute(ctx context.Context, opts ScanOptions, req ExecuteRequest) (Result,
 
 		if err := ctx.Err(); err != nil {
 			return result, err
+		}
+		if target.Dev != 0 {
+			if err := makeDirsWritable(ctx, current.Path, target.Dev, target.Ino, mounts); err != nil {
+				if ctx.Err() != nil {
+					return result, ctx.Err()
+				}
+				result.Skipped = append(result.Skipped, skip(current, err.Error()))
+				continue
+			}
 		}
 		args := []string{"--git-dir", current.CommonDir, "worktree", "remove"}
 		if target.AllowForce {
@@ -241,14 +250,14 @@ func mightExist(path string) bool {
 	return !errors.Is(err, fs.ErrNotExist)
 }
 
-func verifyTarget(ctx context.Context, opts ScanOptions, t Target) (Item, error) {
+func verifyTarget(ctx context.Context, opts ScanOptions, t Target) (Item, map[string]bool, error) {
 	dir, err := filepath.EvalSymlinks(t.CommonDir)
 	if err != nil || dir != t.CommonDir || !ownedDir(dir) {
-		return Item{}, errors.New("repository common directory changed or is untrusted")
+		return Item{}, nil, errors.New("repository common directory changed or is untrusted")
 	}
 	out, err := git(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil || strings.TrimSuffix(out, "\n") != dir {
-		return Item{}, errors.New("cannot verify repository common directory")
+		return Item{}, nil, errors.New("cannot verify repository common directory")
 	}
 	repo := repository{path: dir, common: dir}
 	// Git may display the common directory for a separate-git-dir checkout.
@@ -258,49 +267,49 @@ func verifyTarget(ctx context.Context, opts ScanOptions, t Target) (Item, error)
 	}
 	report, err := scan(ctx, opts, t.Path, &repo)
 	if err != nil {
-		return Item{}, err
+		return Item{}, nil, err
 	}
 	if !report.Complete {
-		return Item{}, errors.New(report.IncompleteReason)
+		return Item{}, nil, errors.New(report.IncompleteReason)
 	}
 	if len(report.Items) != 1 {
-		return Item{}, errors.New("worktree registration changed or disappeared")
+		return Item{}, nil, errors.New("worktree registration changed or disappeared")
 	}
 	current := report.Items[0]
 	if current.State == StateUnknown || current.State == StateInUse {
 		if current.Detail != "" {
-			return current, errors.New(current.Detail)
+			return current, nil, errors.New(current.Detail)
 		}
-		return current, fmt.Errorf("worktree is %s", current.State)
+		return current, nil, fmt.Errorf("worktree is %s", current.State)
 	}
 	if current.CommonDir != t.CommonDir || current.AdminID != t.AdminID ||
 		current.State != t.State || current.Dirty != t.Dirty || current.Stashed != t.Stashed ||
 		current.Unpushed != t.Unpushed || current.Locked != t.Locked || current.InProgressOp != t.InProgressOp ||
 		current.Branch != t.Branch || current.Head != t.Head || current.LastActive.After(t.LastActive) {
-		return current, errors.New("worktree changed since planning")
+		return current, nil, errors.New("worktree changed since planning")
 	}
 	info, err := os.Lstat(t.Path)
 	if t.Dev == 0 {
 		if !errors.Is(err, fs.ErrNotExist) {
-			return current, errors.New("worktree directory is no longer missing")
+			return current, nil, errors.New("worktree directory is no longer missing")
 		}
 	} else {
 		if err != nil || !info.IsDir() || !owned(info) {
-			return current, errors.New("worktree directory changed or is untrusted")
+			return current, nil, errors.New("worktree directory changed or is untrusted")
 		}
 		st := info.Sys().(*syscall.Stat_t)
 		if current.Dev != t.Dev || current.Ino != t.Ino || uint64(st.Dev) != t.Dev || uint64(st.Ino) != t.Ino {
-			return current, errors.New("worktree directory identity changed")
+			return current, nil, errors.New("worktree directory identity changed")
 		}
 	}
 	mounts, err := tmpscan.MountPoints(opts.ProcRoot, "/")
 	if err != nil {
-		return current, err
+		return current, nil, err
 	}
 	if hasMount(t.Path, mounts) {
-		return current, errMount
+		return current, nil, errMount
 	}
-	return current, nil
+	return current, mounts, nil
 }
 
 func deleteMergedBranch(ctx context.Context, t Target) bool {

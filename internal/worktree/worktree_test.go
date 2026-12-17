@@ -1495,3 +1495,68 @@ exec %q "$@"
 		t.Fatalf("expected stale count 1 for scanned item, got %+v", r)
 	}
 }
+
+func TestExecuteRemovesReadOnlyOwnedDirectoriesWithoutTouchingSymlinkTargets(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root bypasses 0500 directory write restrictions")
+	}
+	f := newFixture(t)
+	f.write(filepath.Join(f.repo, ".gitignore"), "artifacts/\noutside-link\n")
+	f.git(f.repo, "add", ".gitignore")
+	f.git(f.repo, "commit", "-m", "ignore artifacts")
+
+	wt := f.add("ro-wt", "feature/ro-dirs")
+	outer := filepath.Join(wt, "artifacts", "bundle")
+	inner := filepath.Join(outer, "inputs")
+	file := filepath.Join(inner, "data.txt")
+	f.write(file, "readonly\n")
+	if err := os.Chmod(file, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(inner, 0o511); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(outer, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = os.Chmod(outer, 0o700)
+		_ = os.Chmod(inner, 0o700)
+	})
+
+	// A symlink inside the worktree pointing to an external 0500 directory must
+	// never be followed or have its target permissions altered.
+	outside := filepath.Join(f.root, "outside-ro")
+	if err := os.Mkdir(outside, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(outside, 0o700) })
+	if err := os.Symlink(outside, filepath.Join(wt, "outside-link")); err != nil {
+		t.Fatal(err)
+	}
+
+	opts := f.opts()
+	r := f.scan(opts)
+	itemAt(t, r, wt, StateStale)
+	plan, err := BuildPlan(r, PlanRequest{Stale: true}, false)
+	if err != nil || len(plan.Targets) != 1 {
+		t.Fatalf("plan %+v: %v", plan, err)
+	}
+	res, err := Execute(t.Context(), opts, ExecuteRequest{Targets: plan.Targets})
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if len(res.Removed) != 1 || len(res.PartialFailures) != 0 || len(res.Skipped) != 0 {
+		t.Fatalf("expected clean removal of read-only owned dirs, got %+v", res)
+	}
+	if mightExist(wt) {
+		t.Fatal("worktree directory still exists after removal")
+	}
+	info, err := os.Lstat(outside)
+	if err != nil {
+		t.Fatalf("external symlink target was affected: %v", err)
+	}
+	if info.Mode().Perm() != 0o500 {
+		t.Fatalf("external symlink target permissions changed to %#o, want 0500", info.Mode().Perm())
+	}
+}
